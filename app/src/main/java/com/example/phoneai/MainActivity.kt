@@ -181,14 +181,14 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Type or speak a question, or attach an image", Toast.LENGTH_SHORT).show()
             return
         }
+        if (imageUri == null && handleLocalCommand(message)) {
+            promptInput.text.clear()
+            return
+        }
         val key = keyInput.text.toString().trim()
         if (key.isBlank()) {
             keyInput.error = "Enter your Gemini API key"
             keyInput.requestFocus()
-            return
-        }
-        if (imageUri == null && handleLocalCommand(message)) {
-            promptInput.text.clear()
             return
         }
 

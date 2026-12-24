@@ -68,7 +68,7 @@ class MainActivity : Activity() {
         keyInput = EditText(this).apply {
             hint = "Paste your Google AI Studio API key"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-            singleLine = true
+            setSingleLine(true)
         }
         root.addView(keyInput, LinearLayout.LayoutParams(-1, dp(52)))
 

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.util.Log
 import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -123,6 +124,9 @@ class RjAiActivity : ComponentActivity() {
     private var firebaseAuth: FirebaseAuth? = null
     private var loginMessage: TextView? = null
     private var googleSignInInProgress = false
+    private var recoveredChatMessages = 0
+    private var chatHistoryLoadError = false
+    private var historyPersistenceBlocked = false
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val launchScreenTask = Runnable {
@@ -352,7 +356,7 @@ class RjAiActivity : ComponentActivity() {
             setPadding(dp(9), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(security, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        content.addView(text("RJ AI v2.3", 12f, "#8BA5C8").apply {
+        content.addView(text("RJ AI v2.4", 12f, "#8BA5C8").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(20), 0, dp(8))
         })
@@ -853,7 +857,7 @@ class RjAiActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(18))
         })
-        panel.addView(action("✦", "Personal AI Phone Assistant", "RJ AI · version 2.3") {}, LinearLayout.LayoutParams(-1, dp(90)))
+        panel.addView(action("✦", "Personal AI Phone Assistant", "RJ AI · version 2.4") {}, LinearLayout.LayoutParams(-1, dp(90)))
         panel.addView(text("This app can prepare supported Android actions and uses Google Gemini for online answers when you configure your own API key. Phone actions are handed to Android; RJ cannot verify what another app completes.", 13f, "#D1DEF2").apply {
             setPadding(dp(6), dp(16), dp(6), 0)
         })
@@ -1088,7 +1092,7 @@ class RjAiActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
         }
-        heading.addView(text("RJ AI  •  v2.3", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(text("RJ AI  •  v2.4", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(button("×", "#142039", "#9BAAC5", 22f) {
             closeNavigationDrawer()
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
@@ -1315,7 +1319,24 @@ class RjAiActivity : ComponentActivity() {
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         messages.removeAllViews()
-        chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
+        chatHistory.forEachIndexed { index, entry ->
+            try {
+                addMessage(
+                    entry.text,
+                    entry.fromUser,
+                    entry.hasPhoto,
+                    persist = false,
+                    attachmentLabel = entry.attachmentLabel
+                )
+            } catch (error: Exception) {
+                Log.e(TAG, "Failed to render saved message $index in conversation ${session.id}", error)
+                try {
+                    addMessage("This saved message couldn't be displayed. The rest of the conversation is available.", false, persist = false)
+                } catch (renderError: Exception) {
+                    Log.e(TAG, "Failed to render recovery notice for saved message $index", renderError)
+                }
+            }
+        }
         status.text = ""
     }
 
@@ -1681,6 +1702,12 @@ class RjAiActivity : ComponentActivity() {
 
     private fun readChatHistory() {
         val saved = preferences.getString(CHAT_HISTORY_KEY, null) ?: return
+        if (saved.length > MAX_CHAT_HISTORY_JSON_CHARS) {
+            chatHistoryLoadError = true
+            historyPersistenceBlocked = true
+            Log.e(TAG, "Saved chat history exceeds safe parsing limit; preserving it without loading")
+            return
+        }
         try {
             if (saved.trimStart().startsWith("[")) {
                 val oldEntries = parseChatEntries(JSONArray(saved))
@@ -1690,40 +1717,82 @@ class RjAiActivity : ComponentActivity() {
                 }
             } else {
                 val root = JSONObject(saved)
-                val savedSessions = root.optJSONArray("sessions") ?: JSONArray()
+                val savedSessions = root.optJSONArray("sessions")
+                if (savedSessions == null) {
+                    chatHistoryLoadError = true
+                    historyPersistenceBlocked = true
+                    Log.e(TAG, "Saved history has no sessions array; preserving the unrecognized data")
+                    return
+                }
                 for (index in 0 until savedSessions.length()) {
-                    val item = savedSessions.optJSONObject(index) ?: continue
-                    val entries = parseChatEntries(item.optJSONArray("messages") ?: JSONArray())
-                    if (entries.isNotEmpty()) {
-                        chatSessions.add(
-                            ChatSession(
-                                item.optString("id", UUID.randomUUID().toString()),
-                                item.optString("title").ifBlank { titleFor(entries) },
-                                entries
-                            )
-                        )
+                    val item = savedSessions.optJSONObject(index)
+                    if (item == null) {
+                        chatHistoryLoadError = true
+                        historyPersistenceBlocked = true
+                        Log.w(TAG, "Preserving history because session $index is not a JSON object")
+                        continue
+                    }
+                    try {
+                        val entriesJson = item.optJSONArray("messages")
+                        if (entriesJson == null) {
+                            chatHistoryLoadError = true
+                            historyPersistenceBlocked = true
+                            Log.w(TAG, "Preserving history because session $index has no messages array")
+                            continue
+                        }
+                        val entries = parseChatEntries(entriesJson)
+                        if (entries.isNotEmpty()) {
+                            val storedId = item.optString("id").takeIf(String::isNotBlank)
+                            val id = storedId?.takeIf { candidate -> chatSessions.none { it.id == candidate } }
+                                ?: UUID.randomUUID().toString()
+                            val title = item.optString("title").take(80).ifBlank { titleFor(entries) }
+                            chatSessions.add(ChatSession(id, title, entries))
+                        }
+                    } catch (error: Exception) {
+                        chatHistoryLoadError = true
+                        historyPersistenceBlocked = true
+                        Log.e(TAG, "Skipping unreadable saved chat session at index $index", error)
                     }
                 }
             }
-        } catch (_: Exception) {
-            chatSessions.clear()
-            preferences.edit().remove(CHAT_HISTORY_KEY).apply()
+        } catch (error: Exception) {
+            chatHistoryLoadError = true
+            historyPersistenceBlocked = true
+            Log.e(TAG, "Saved chat history could not be parsed; preserving the stored data", error)
         }
     }
 
     private fun restoreChatHistory() {
         refreshHistoryDrawer()
+        if (chatHistoryLoadError || recoveredChatMessages > 0) {
+            status.text = "Some saved chat content was damaged. Other conversations are still available; see Android logs for details."
+        }
     }
 
-    private fun parseChatEntries(entries: JSONArray): MutableList<ChatEntry> =
-        MutableList(entries.length()) { index ->
-            val entry = entries.getJSONObject(index)
-            ChatEntry(
-                text = entry.getString("text"),
-                fromUser = entry.getBoolean("fromUser"),
-                hasPhoto = entry.optBoolean("hasPhoto")
+    private fun parseChatEntries(entries: JSONArray): MutableList<ChatEntry> {
+        val parsed = mutableListOf<ChatEntry>()
+        for (index in 0 until entries.length()) {
+            val rawEntry = entries.opt(index)
+            val entry = rawEntry as? JSONObject
+            val messageText = entry?.opt("text") as? String
+            val fromUserValue = entry?.opt("fromUser") as? Boolean
+            if (messageText == null || fromUserValue == null) {
+                recoveredChatMessages++
+                Log.w(TAG, "Replacing malformed saved message at index $index with a visible recovery notice")
+                parsed.add(ChatEntry("This saved message couldn't be read because its data is incomplete.", false))
+                continue
+            }
+            parsed.add(
+                ChatEntry(
+                    text = messageText.take(MAX_SAVED_MESSAGE_CHARS),
+                    fromUser = fromUserValue,
+                    hasPhoto = entry.optBoolean("hasPhoto", false),
+                    attachmentLabel = entry.optString("attachmentLabel").takeIf(String::isNotBlank)?.take(120)
+                )
             )
         }
+        return parsed
+    }
 
     private fun titleFor(entries: List<ChatEntry>): String {
         val firstMessage = entries.firstOrNull { it.fromUser }?.text.orEmpty()
@@ -1733,21 +1802,50 @@ class RjAiActivity : ComponentActivity() {
     }
 
     private fun persistChatHistory() {
-        preferences.edit().putString(CHAT_HISTORY_KEY, serializeChatHistory()).apply()
+        if (historyPersistenceBlocked) {
+            if (::status.isInitialized) {
+                status.text = "Saved history is damaged and was preserved unchanged. New messages can't be saved until it is recovered."
+            }
+            return
+        }
+        try {
+            preferences.edit().putString(CHAT_HISTORY_KEY, serializeChatHistory()).apply()
+        } catch (error: Exception) {
+            Log.e(TAG, "Unable to serialize chat history; previous saved history remains intact", error)
+            if (::status.isInitialized) status.text = "Couldn't save this chat. Older saved conversations were left unchanged."
+            return
+        }
         refreshHistoryDrawer()
     }
 
     private fun serializeChatHistory(): String {
-        val savedChats = chatSessions.filter { it.messages.isNotEmpty() }.takeLast(MAX_SAVED_CHATS)
+        var remainingTextBudget = MAX_SAVED_HISTORY_CHARS
+        val selectedMessages = mutableMapOf<String, List<ChatEntry>>()
+        chatSessions.asReversed().asSequence()
+            .filter { it.messages.isNotEmpty() }
+            .take(MAX_SAVED_CHATS)
+            .forEach { session ->
+                val recentEntries = mutableListOf<ChatEntry>()
+                for (entry in session.messages.asReversed().take(MAX_HISTORY_ENTRIES)) {
+                    if (remainingTextBudget <= 0) break
+                    val retainedText = entry.text.take(min(entry.text.length, min(MAX_SAVED_MESSAGE_CHARS, remainingTextBudget)))
+                    if (retainedText.isEmpty() && entry.text.isNotEmpty()) break
+                    recentEntries.add(entry.copy(text = retainedText))
+                    remainingTextBudget -= retainedText.length
+                }
+                if (recentEntries.isNotEmpty()) selectedMessages[session.id] = recentEntries.asReversed()
+            }
+        val savedChats = chatSessions.filter { selectedMessages.containsKey(it.id) }
         val sessionsJson = JSONArray()
         savedChats.forEach { session ->
             val messagesJson = JSONArray()
-            session.messages.takeLast(MAX_HISTORY_ENTRIES).forEach { entry ->
+            selectedMessages[session.id].orEmpty().forEach { entry ->
                 messagesJson.put(
                     JSONObject()
                         .put("text", entry.text)
                         .put("fromUser", entry.fromUser)
                         .put("hasPhoto", entry.hasPhoto)
+                        .put("attachmentLabel", entry.attachmentLabel)
                 )
             }
             sessionsJson.put(
@@ -1999,35 +2097,39 @@ class RjAiActivity : ComponentActivity() {
             photoStatus.text = "▧  Photo attached  ·  sent to Gemini with your message"
             photoStatus.visibility = if (imageUri == null) View.GONE else View.VISIBLE
         } else if (requestCode == REQUEST_DOCUMENT && resultCode == RESULT_OK) {
-            val result = data ?: return
-            val uri = result.data ?: return
-            val name = queryDisplayName(uri)
-            val mimeType = contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT).let { type ->
-                when {
-                    type == "application/pdf" || name?.endsWith(".pdf", true) == true -> "application/pdf"
-                    type == "text/plain" || name?.endsWith(".txt", true) == true -> "text/plain"
-                    else -> type
-                }
-            }
-            if (mimeType != "application/pdf" && mimeType != "text/plain") {
-                status.text = "Choose a PDF or plain-text (.txt) document."
-                return
-            }
             try {
+                val result = data ?: return
+                val uri = result.data ?: return
+                val name = queryDisplayName(uri)
+                val mimeType = contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT).let { type ->
+                    when {
+                        type == "application/pdf" || name?.endsWith(".pdf", true) == true -> "application/pdf"
+                        type == "text/plain" || name?.endsWith(".txt", true) == true -> "text/plain"
+                        else -> type
+                    }
+                }
+                if (mimeType != "application/pdf" && mimeType != "text/plain") {
+                    status.text = "Unsupported document. Choose a PDF or plain-text (.txt) file."
+                    return
+                }
                 val flags = result.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                 if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
                     contentResolver.takePersistableUriPermission(uri, flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-            } catch (_: SecurityException) {
+                imageUri = null
+                documentUri = uri
+                documentName = name
+                documentMimeType = mimeType
+                photoStatus.text = "▤  ${documentName ?: "Document"} · attach it to a question"
+                photoStatus.visibility = View.VISIBLE
+                status.text = "Document selected. Add a question and tap Send to analyze it."
+            } catch (error: SecurityException) {
+                Log.e(TAG, "Permission denied while selecting a document", error)
                 status.text = "Could not keep access to that document. Please select it again."
-                return
+            } catch (error: Exception) {
+                Log.e(TAG, "Could not inspect selected document metadata", error)
+                status.text = "Couldn't read that document's details. Try another PDF or TXT file."
             }
-            imageUri = null
-            documentUri = uri
-            documentName = name
-            documentMimeType = mimeType
-            photoStatus.text = "▤  ${documentName ?: "Document"} · sent to Gemini with your message"
-            photoStatus.visibility = View.VISIBLE
         }
     }
 
@@ -2053,11 +2155,15 @@ class RjAiActivity : ComponentActivity() {
         }
     }
 
-    private fun queryDisplayName(uri: Uri): String? =
+    private fun queryDisplayName(uri: Uri): String? = try {
         contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
+                if (cursor.moveToFirst()) cursor.getString(0)?.take(120) else null
             }
+    } catch (error: Exception) {
+        Log.w(TAG, "Document provider did not return a display name", error)
+        null
+    }
 
     private fun clearAttachment() {
         imageUri = null
@@ -2104,6 +2210,10 @@ class RjAiActivity : ComponentActivity() {
             status.text = "Type a question or attach a photo first"
             return
         }
+        if (prompt.length > MAX_USER_PROMPT_CHARS) {
+            status.text = "That message is too long to send safely. Keep it under 50,000 characters or attach it as a text document."
+            return
+        }
         if (attachedImage == null && attachedDocument == null && handleLocalCommand(prompt)) {
             composer.text.clear()
             return
@@ -2133,11 +2243,20 @@ class RjAiActivity : ComponentActivity() {
             if (attachedDocument != null) "Please analyze ${documentName ?: "this document"}."
             else "What is in this photo?"
         }
-        addMessage(messageText, true, attachedImage != null)
+        val attachmentLabel = when {
+            attachedImage != null -> "Photo attached"
+            attachedDocument != null -> documentName ?: "Document attached"
+            else -> null
+        }
+        addMessage(messageText, true, attachedImage != null, attachmentLabel = attachmentLabel)
         val responseChatId = activeChatId ?: return
         composer.text.clear()
         clearAttachment()
-        status.text = "RJ AI is thinking..."
+        status.text = when {
+            attachedDocument != null -> "Reading ${documentName ?: "document"} and preparing analysis..."
+            attachedImage != null -> "Preparing your image for analysis..."
+            else -> "RJ AI is thinking..."
+        }
         startAnswerAnimation()
         worker.execute {
             try {
@@ -2161,8 +2280,17 @@ class RjAiActivity : ComponentActivity() {
                     relevantMemories
                 )
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     stopAnswerAnimation()
-                    addMessage(answer, false, chatId = responseChatId)
+                    try {
+                        addMessage(answer, false, chatId = responseChatId)
+                    } catch (renderError: Exception) {
+                        Log.e(TAG, "Gemini answered, but the reply could not be rendered", renderError)
+                        waitingForResponse = false
+                        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.ERROR)
+                        status.text = "RJ received a reply but couldn't display it safely. The chat is preserved; try reopening it."
+                        return@runOnUiThread
+                    }
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
                         status.text = "RJ AI is replying..."
@@ -2175,10 +2303,17 @@ class RjAiActivity : ComponentActivity() {
                     }
                 }
             } catch (error: Exception) {
+                Log.e(TAG, "Chat request failed", error)
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     stopAnswerAnimation()
                     val message = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
-                    status.text = message
+                    status.text = "Request failed: $message"
+                    try {
+                        addMessage("I couldn't complete that request: $message", false, chatId = responseChatId)
+                    } catch (renderError: Exception) {
+                        Log.e(TAG, "Failed to display chat request error", renderError)
+                    }
                     if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.ERROR)
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
@@ -2354,7 +2489,8 @@ class RjAiActivity : ComponentActivity() {
         fromUser: Boolean,
         hasPhoto: Boolean = false,
         persist: Boolean = true,
-        chatId: String? = null
+        chatId: String? = null,
+        attachmentLabel: String? = null
     ) {
         if (persist) {
             var activeSession = chatId?.let { id -> chatSessions.firstOrNull { it.id == id } }
@@ -2369,7 +2505,8 @@ class RjAiActivity : ComponentActivity() {
                 activeSession = session
             }
             if (activeSession == null) return
-            activeSession.messages.add(ChatEntry(value, fromUser, hasPhoto))
+            val storedValue = value.take(MAX_SAVED_MESSAGE_CHARS)
+            activeSession.messages.add(ChatEntry(storedValue, fromUser, hasPhoto, attachmentLabel))
             if (activeSession.messages.size > MAX_HISTORY_ENTRIES) {
                 activeSession.messages.removeAt(0)
             }
@@ -2393,11 +2530,19 @@ class RjAiActivity : ComponentActivity() {
             }
         }
         if (!fromUser) bubble.addView(text("✦  RJ", 10f, "#68DFFF", true).apply { setPadding(0, 0, 0, dp(6)) })
-        if (hasPhoto) bubble.addView(text("▧  Photo attached", 12f, if (fromUser) "#E7E9FF" else "#68718B").apply {
+        val displayedAttachment = attachmentLabel?.takeIf(String::isNotBlank)
+            ?: if (hasPhoto) "Photo attached" else null
+        if (displayedAttachment != null) bubble.addView(text("▧  $displayedAttachment", 12f, if (fromUser) "#E7E9FF" else "#68718B").apply {
             setPadding(0, 0, 0, dp(5))
         })
-        val messageText = text(value, 15f, "#E4EDFF")
-        if (!fromUser) messageText.text = formatAssistantMessage(value)
+        val displayValue = value.take(MAX_SAVED_MESSAGE_CHARS)
+        val messageText = text(displayValue, 15f, "#E4EDFF")
+        if (!fromUser) messageText.text = try {
+            formatAssistantMessage(displayValue)
+        } catch (error: Exception) {
+            Log.e(TAG, "Assistant message formatting failed; displaying original text", error)
+            displayValue
+        }
         bubble.addView(messageText)
         if (!fromUser) bubble.addView(button("▶  Listen", "#14294A", "#68DFFF", 12f) {
             speak(value, "rj-ai-answer")
@@ -2627,7 +2772,9 @@ class RjAiActivity : ComponentActivity() {
                 output.write(buffer, 0, count)
             }
         }
-        return output.toByteArray()
+        val bytes = output.toByteArray()
+        require(bytes.isNotEmpty()) { "The selected document is empty." }
+        return bytes
     }
 
     private fun readDocumentText(uri: Uri, maxBytes: Int): String {
@@ -2706,8 +2853,11 @@ class RjAiActivity : ComponentActivity() {
             val candidates = JSONObject(response).optJSONArray("candidates") ?: error("Gemini returned no answer. Check your API access and try again.")
             val answerParts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                 ?: error("Gemini returned no answer text. Try rephrasing your question.")
-            return (0 until answerParts.length()).mapNotNull { answerParts.optJSONObject(it)?.optString("text") }
+            val answer = (0 until answerParts.length()).mapNotNull { answerParts.optJSONObject(it)?.optString("text") }
                 .filter { it.isNotBlank() }.joinToString("\n").ifBlank { "Gemini returned an empty answer. Please try again." }
+            return if (answer.length > MAX_SAVED_MESSAGE_CHARS) {
+                answer.take(MAX_SAVED_MESSAGE_CHARS - 36) + "\n\n[Reply shortened for safe chat history.]"
+            } else answer
         } finally {
             connection.disconnect()
         }
@@ -2767,6 +2917,7 @@ class RjAiActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val TAG = "RjAiActivity"
         private const val PREFERENCES_NAME = "rj_ai_preferences"
         private const val PROFILE_NAME_KEY = "profile_name"
         private const val GUEST_MODE_KEY = "guest_mode_enabled"
@@ -2787,6 +2938,10 @@ class RjAiActivity : ComponentActivity() {
         private const val MAX_INLINE_DOCUMENT_BYTES = 6 * 1024 * 1024
         private const val MAX_TEXT_DOCUMENT_BYTES = 1024 * 1024
         private const val MAX_TEXT_DOCUMENT_CHARS = 100_000
+        private const val MAX_SAVED_MESSAGE_CHARS = 20_000
+        private const val MAX_USER_PROMPT_CHARS = 50_000
+        private const val MAX_SAVED_HISTORY_CHARS = 500_000
+        private const val MAX_CHAT_HISTORY_JSON_CHARS = 1_500_000
     }
 
     private enum class HomeTab { HOME, CHAT, ACTIONS, STUDY, MEMORY, SETTINGS, ABOUT }
@@ -2794,7 +2949,8 @@ class RjAiActivity : ComponentActivity() {
     private data class ChatEntry(
         val text: String,
         val fromUser: Boolean,
-        val hasPhoto: Boolean
+        val hasPhoto: Boolean,
+        val attachmentLabel: String? = null
     )
 
     private data class ChatSession(

@@ -37,9 +37,9 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug
       - name: Print debug signing fingerprints
         run: |
-          if [ -f "$HOME/.android/debug.keystore" ]; then
-            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:'
-          fi
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | grep -E 'certificate SHA-1 digest|certificate SHA-256 digest'
       - name: Set RJ AI APK filename
         shell: bash
         run: |

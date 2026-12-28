@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.BitmapFactory
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -618,7 +617,7 @@ class RjAiActivity : Activity() {
         } ?: error("Couldn't read the selected photo")
         val longest = max(bitmap.width, bitmap.height)
         val scale = min(1f, 1600f / longest)
-        val scaled = if (scale < 1f) BitmapFactory.createScaledBitmap(bitmap,
+        val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bitmap,
             (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true) else bitmap
         val output = ByteArrayOutputStream()
         scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, output)

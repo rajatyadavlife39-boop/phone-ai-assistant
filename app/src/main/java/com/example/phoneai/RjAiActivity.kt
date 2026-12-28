@@ -20,10 +20,12 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -65,6 +67,8 @@ class RjAiActivity : Activity() {
     private var waitingForResponse = false
     private var waitingForSpeech = false
     private var ttsReady = false
+    private var homeAnimationIndex = 0
+    private var selectedVoiceName: String? = null
     private var visible = false
     private var tts: TextToSpeech? = null
     private val worker = Executors.newSingleThreadExecutor()
@@ -82,6 +86,8 @@ class RjAiActivity : Activity() {
         tts = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
                 ttsReady = (tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                selectedVoiceName = preferences.getString(TTS_VOICE_KEY, null)
+                applySavedVoice()
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) = resumeAfterSpeech()
@@ -162,6 +168,7 @@ class RjAiActivity : Activity() {
             background = rounded("#5368F7", 15)
         }
         bar.addView(logo, LinearLayout.LayoutParams(dp(43), dp(43)))
+        animateEntrance(logo)
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(11), 0, 0, 0)
@@ -172,13 +179,16 @@ class RjAiActivity : Activity() {
             setPadding(0, dp(2), 0, 0)
         })
         bar.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        animateEntrance(heading, 45L)
         handsFreeButton = button("◉  Hey RJ", "#E9ECFF", "#4E5BC8", 12f) { toggleHandsFree() }
         bar.addView(handsFreeButton, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(8) })
         bar.addView(button("⚙", "#FFFFFF", "#4E5BC8", 20f) { showSettings() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        animateEntrance(bar)
         return bar
     }
 
     private fun buildHome(): LinearLayout {
+        homeAnimationIndex = 0
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         home.addView(text("YOUR AI COMPANION", 11f, "#77809D", true).apply {
             letterSpacing = 0.12f
@@ -211,6 +221,7 @@ class RjAiActivity : Activity() {
             composer.requestFocus()
             scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
         }, LinearLayout.LayoutParams(-1, dp(47)))
+        animateEntrance(hero, 70L)
         home.addView(hero)
 
         home.addView(text("QUICK ACTIONS", 11f, "#77809D", true).apply {
@@ -279,6 +290,7 @@ class RjAiActivity : Activity() {
             setPadding(0, dp(5), 0, 0)
         }
         shell.addView(status)
+        animateEntrance(shell, 100L)
         return shell
     }
 
@@ -299,6 +311,15 @@ class RjAiActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(36), dp(36)))
         card.addView(text(title, 14f, "#202945", true).apply { setPadding(0, dp(10), 0, dp(3)) })
         card.addView(text(subtitle, 11f, "#858DA3"))
+        animateEntrance(card, (homeAnimationIndex++ * 55L))
+        card.setOnTouchListener { view, event ->
+            when (event.action) {
+                android.view.MotionEvent.ACTION_DOWN -> view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start()
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(150).setInterpolator(DecelerateInterpolator()).start()
+            }
+            false
+        }
         return card
     }
 
@@ -348,6 +369,19 @@ class RjAiActivity : Activity() {
         panel.addView(text("${chatHistory.count { it.fromUser }} saved messages", 12f, "#8991A7").apply {
             setPadding(0, dp(5), 0, dp(7))
         })
+        panel.addView(text("VOICE", 11f, "#77809D", true).apply {
+            letterSpacing = 0.08f
+            setPadding(0, dp(15), 0, dp(7))
+        })
+        panel.addView(button("Choose a free voice", "#EEF0FF", "#4E5BC8", 14f) {
+            showVoicePicker()
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        panel.addView(text(currentVoiceLabel(), 12f, "#8991A7").apply {
+            setPadding(0, dp(5), 0, dp(4))
+        })
+        panel.addView(button("Get more voice packs", "#F5F6FA", "#4E5BC8", 13f) {
+            openTtsVoiceSettings()
+        }, LinearLayout.LayoutParams(-1, dp(40)))
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Settings")
@@ -376,6 +410,78 @@ class RjAiActivity : Activity() {
             }
         }
         dialog.show()
+    }
+
+    private fun availableVoices(): List<Voice> {
+        return tts?.voices.orEmpty()
+            .filter { it.locale != null }
+            .sortedWith(
+                compareBy<Voice> { it.locale.language != Locale.getDefault().language }
+                    .thenBy { it.locale.country != Locale.getDefault().country }
+                    .thenBy { it.isNetworkConnectionRequired }
+                    .thenBy { it.name.lowercase(Locale.ROOT) }
+            )
+    }
+
+    private fun currentVoiceLabel(): String {
+        val selected = tts?.voice
+        return if (selected == null) "Using your phone's default voice"
+        else "${selected.locale.displayName} · ${selected.name}${if (selected.isNetworkConnectionRequired) " · online" else " · offline"}"
+    }
+
+    private fun showVoicePicker() {
+        val voices = availableVoices()
+        if (voices.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("No voice packs found")
+                .setMessage("Install a text-to-speech voice in Android settings, then return here to choose it.")
+                .setPositiveButton("Open voice settings") { _, _ -> openTtsVoiceSettings() }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        val labels = voices.map { voice ->
+            val quality = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
+            "${voice.locale.displayName} · ${voice.name} ($quality)"
+        }.toTypedArray()
+        val currentIndex = voices.indexOfFirst { it.name == tts?.voice?.name }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("Free voices on this phone")
+            .setSingleChoiceItems(labels, currentIndex) { dialog, index ->
+                selectVoice(voices[index])
+                dialog.dismiss()
+            }
+            .setNeutralButton("Preview current voice") { _, _ ->
+                if (ttsReady) tts?.speak("Hello, I'm RJ AI. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "rj-ai-voice-preview")
+            }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
+    private fun selectVoice(voice: Voice) {
+        val result = tts?.setVoice(voice) ?: TextToSpeech.ERROR
+        if (result != TextToSpeech.SUCCESS) {
+            status.text = "This voice isn't available. Try another voice pack."
+            return
+        }
+        selectedVoiceName = voice.name
+        preferences.edit().putString(TTS_VOICE_KEY, voice.name).apply()
+        status.text = "Voice changed to ${voice.locale.displayName}"
+        if (ttsReady) tts?.speak("Hello, I'm RJ AI. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "rj-ai-voice-preview")
+    }
+
+    private fun applySavedVoice() {
+        val savedName = selectedVoiceName ?: return
+        val savedVoice = tts?.voices?.firstOrNull { it.name == savedName } ?: return
+        tts?.setVoice(savedVoice)
+    }
+
+    private fun openTtsVoiceSettings() {
+        try {
+            startActivity(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+        } catch (_: ActivityNotFoundException) {
+            status.text = "Open Android Settings → Text-to-speech output to install voice packs."
+        }
     }
 
     private fun showChatHistory() {
@@ -867,11 +973,30 @@ class RjAiActivity : Activity() {
         })
         bubble.addView(text(value, 15f, if (fromUser) "#FFFFFF" else "#26304C"))
         if (!fromUser) bubble.addView(button("▶  Listen", "#EEF0FF", "#5368F7", 12f) {
-            tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, "rj-ai-answer")
+            speak(value, "rj-ai-answer")
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(8) })
         row.addView(bubble, LinearLayout.LayoutParams(if (fromUser) dp(300) else dp(320), -2))
         messages.addView(row)
+        animateEntrance(row)
         scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun speak(value: String, utteranceId: String) {
+        if (tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
+            status.text = "Couldn't play this voice. Choose another voice in Settings."
+        }
+    }
+
+    private fun animateEntrance(view: View, delay: Long = 0L) {
+        view.alpha = 0f
+        view.translationY = dp(12).toFloat()
+        view.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setStartDelay(delay)
+            .setDuration(360)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     private fun loadPhoto(uri: Uri): ByteArray {
@@ -942,7 +1067,13 @@ class RjAiActivity : Activity() {
             background = rounded(fill, 16)
             isClickable = true
             isFocusable = true
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                animate().cancel()
+                scaleX = 0.96f
+                scaleY = 0.96f
+                animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(DecelerateInterpolator()).start()
+                onClick()
+            }
         }
 
     private fun text(value: String, size: Float, foreground: String, bold: Boolean = false): TextView =
@@ -979,6 +1110,7 @@ class RjAiActivity : Activity() {
         private const val API_KEY_IV = "api_key_iv"
         private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
         private const val CHAT_HISTORY_KEY = "chat_history"
+        private const val TTS_VOICE_KEY = "tts_voice_name"
         private const val KEY_ALIAS = "rj_ai_gemini_api_key"
         private const val MAX_HISTORY_ENTRIES = 100
         private const val REQUEST_AUDIO = 103

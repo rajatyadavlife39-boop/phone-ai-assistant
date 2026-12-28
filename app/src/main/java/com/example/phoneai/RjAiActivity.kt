@@ -76,6 +76,7 @@ class RjAiActivity : Activity() {
     private val chatSessions = mutableListOf<ChatSession>()
     private var activeChatId: String? = null
     private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
+    private val personalMemory by lazy { PersonalMemoryDatabase(this) }
     private var imageUri: Uri? = null
     private var recognizer: SpeechRecognizer? = null
     private var handsFreeEnabled = false
@@ -442,7 +443,7 @@ class RjAiActivity : Activity() {
             hint = "Add a preference or study note"
             setTextColor(hex("#F2F6FF"))
             setHintTextColor(hex("#8592AD"))
-            setText(preferences.getString(MEMORY_KEY, "").orEmpty())
+            setText(personalMemory.readAll().joinToString("\n"))
             minLines = 3
             setBackgroundColor(hex("#101A2D"))
         }
@@ -452,12 +453,12 @@ class RjAiActivity : Activity() {
             .setView(panel)
             .setNegativeButton("Cancel", null)
             .setNeutralButton("Delete memory") { _, _ ->
-                preferences.edit().remove(MEMORY_KEY).apply()
+                personalMemory.clear()
                 status.text = "Personal memory deleted from this device."
             }
             .setPositiveButton("Save") { _, _ ->
                 val value = input.text.toString().trim()
-                preferences.edit().putString(MEMORY_KEY, value).apply()
+                personalMemory.replaceAll(value.lines())
                 status.text = if (value.isBlank()) "Memory is empty." else "Saved locally on this device."
             }
             .show()
@@ -1668,7 +1669,7 @@ class RjAiActivity : Activity() {
         val systemInstruction = buildString {
             append("You are RJ, a helpful personal assistant. Understand Hindi, English, and Hinglish; reply in the user's language. ")
             append("Use conversation context, explain clearly, and admit uncertainty rather than inventing facts.")
-            val memory = preferences.getString(MEMORY_KEY, "").orEmpty().trim()
+            val memory = personalMemory.readAll().joinToString("; ").trim()
             if (memory.isNotEmpty()) append("\nUser-approved personal memory (use only when relevant): $memory")
         }
         val contents = JSONArray()
@@ -1771,6 +1772,7 @@ class RjAiActivity : Activity() {
         }
         if (::coreOrb.isInitialized) coreOrb.setActive(false)
         worker.shutdownNow()
+        personalMemory.close()
         tts?.shutdown()
         super.onDestroy()
     }
@@ -1782,7 +1784,6 @@ class RjAiActivity : Activity() {
         private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
         private const val CHAT_HISTORY_KEY = "chat_history"
         private const val TTS_VOICE_KEY = "tts_voice_name"
-        private const val MEMORY_KEY = "approved_personal_memory"
         private const val KEY_ALIAS = "rj_ai_gemini_api_key"
         private const val MAX_HISTORY_ENTRIES = 100
         private const val MAX_SAVED_CHATS = 50

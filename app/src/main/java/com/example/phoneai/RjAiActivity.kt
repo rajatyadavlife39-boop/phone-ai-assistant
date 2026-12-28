@@ -1779,7 +1779,7 @@ class RjAiActivity : ComponentActivity() {
             if (messageText == null || fromUserValue == null) {
                 recoveredChatMessages++
                 Log.w(TAG, "Replacing malformed saved message at index $index with a visible recovery notice")
-                parsed.add(ChatEntry("This saved message couldn't be read because its data is incomplete.", false))
+                parsed.add(ChatEntry("This saved message couldn't be read because its data is incomplete.", false, false))
                 continue
             }
             parsed.add(

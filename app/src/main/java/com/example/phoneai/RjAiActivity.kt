@@ -11,6 +11,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -28,7 +30,12 @@ import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.KeyStore
 import java.io.ByteArrayOutputStream
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
@@ -47,6 +54,9 @@ class RjAiActivity : Activity() {
     private lateinit var photoStatus: TextView
     private lateinit var handsFreeButton: TextView
     private var apiKey = ""
+    private var profileName = "Friend"
+    private val chatHistory = mutableListOf<ChatEntry>()
+    private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
     private var imageUri: Uri? = null
     private var recognizer: SpeechRecognizer? = null
     private var handsFreeEnabled = false
@@ -66,7 +76,18 @@ class RjAiActivity : Activity() {
         tts = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
         }
+        profileName = preferences.getString(PROFILE_NAME_KEY, "Friend") ?: "Friend"
+        try {
+            apiKey = readApiKey()
+        } catch (error: Exception) {
+            apiKey = ""
+            window.decorView.post {
+                if (::status.isInitialized) status.text = "Saved API key couldn't be opened. Please add it again in Settings."
+            }
+        }
+        readChatHistory()
         buildUi()
+        restoreChatHistory()
     }
 
     override fun onResume() {
@@ -267,30 +288,204 @@ class RjAiActivity : Activity() {
     }
 
     private fun showSettings() {
-        val key = EditText(this).apply {
-            hint = "Paste Google Gemini API key"
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+        }
+        val nameInput = EditText(this).apply {
+            hint = "Your name"
+            setSingleLine(true)
+            setText(profileName)
+        }
+        panel.addView(text("PROFILE", 11f, "#77809D", true).apply { letterSpacing = 0.08f })
+        panel.addView(nameInput)
+
+        panel.addView(text("GEMINI API KEY", 11f, "#77809D", true).apply {
+            letterSpacing = 0.08f
+            setPadding(0, dp(17), 0, dp(3))
+        })
+        val keyInput = EditText(this).apply {
+            hint = if (apiKey.isBlank()) "Paste your Google Gemini API key" else "Saved securely on this device"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
             setText(apiKey)
         }
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(5), dp(24), 0)
-            addView(text("Your key is used to request answers from Google Gemini. It is not saved and clears when the app closes.", 14f, "#68718B").apply {
-                setPadding(0, 0, 0, dp(7))
-            })
-            addView(key)
-        }
-        AlertDialog.Builder(this)
-            .setTitle("RJ AI settings")
+        panel.addView(keyInput)
+        panel.addView(text("Encrypted on this device; it stays saved until you change or clear it.", 12f, "#8991A7").apply {
+            setPadding(0, dp(4), 0, dp(10))
+        })
+        panel.addView(button("Remove saved API key", "#FFF0F0", "#B44545", 13f) {
+            AlertDialog.Builder(this)
+                .setTitle("Remove saved API key?")
+                .setMessage("RJ AI will ask for a Gemini API key next time you request an AI answer.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove") { _, _ -> clearSavedApiKey() }
+                .show()
+        }, LinearLayout.LayoutParams(-1, dp(40)))
+
+        panel.addView(text("CHAT HISTORY", 11f, "#77809D", true).apply {
+            letterSpacing = 0.08f
+            setPadding(0, dp(7), 0, dp(7))
+        })
+        panel.addView(button("View saved conversation", "#EEF0FF", "#4E5BC8", 14f) {
+            showChatHistory()
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        panel.addView(text("${chatHistory.count { it.fromUser }} saved messages", 12f, "#8991A7").apply {
+            setPadding(0, dp(5), 0, dp(7))
+        })
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Settings")
             .setView(panel)
             .setNegativeButton("Cancel", null)
-            .setNeutralButton("Clear key") { _, _ -> apiKey = "" }
-            .setPositiveButton("Save for this session") { _, _ ->
-                apiKey = key.text.toString().trim()
-                status.text = if (apiKey.isBlank()) "API key cleared" else "Gemini API key is ready"
+            .setNeutralButton("Clear history") { _, _ -> confirmClearHistory() }
+            .setPositiveButton("Save", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val newName = nameInput.text.toString().trim().ifBlank { "Friend" }
+                val newKey = keyInput.text.toString().trim()
+                try {
+                    if (newKey.isNotBlank() && newKey != apiKey) writeApiKey(newKey)
+                    profileName = newName
+                    if (!preferences.edit().putString(PROFILE_NAME_KEY, profileName).commit()) {
+                        error("Could not save your profile on this device")
+                    }
+                    apiKey = if (newKey.isNotBlank()) newKey else apiKey
+                    status.text = if (apiKey.isBlank()) "Add a Gemini API key in Settings to get AI answers" else "Settings saved on this device"
+                    dialog.dismiss()
+                } catch (error: Exception) {
+                    status.text = "Couldn't save settings: ${error.message ?: "storage error"}"
+                }
             }
+        }
+        dialog.show()
+    }
+
+    private fun showChatHistory() {
+        if (chatHistory.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("Chat history")
+                .setMessage("Your conversations will appear here after you chat with RJ AI.")
+                .setPositiveButton("OK", null)
+                .show()
+            return
+        }
+        val historyText = chatHistory.joinToString("\n\n") { entry ->
+            val speaker = if (entry.fromUser) profileName else "RJ AI"
+            "$speaker\n${entry.text}${if (entry.hasPhoto) "\n[Photo attached]" else ""}"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Saved conversation")
+            .setMessage(historyText)
+            .setPositiveButton("Done", null)
             .show()
+    }
+
+    private fun confirmClearHistory() {
+        AlertDialog.Builder(this)
+            .setTitle("Clear chat history?")
+            .setMessage("This removes the saved conversation from this device.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear") { _, _ -> clearChatHistory() }
+            .show()
+    }
+
+    private fun clearChatHistory() {
+        chatHistory.clear()
+        messages.removeAllViews()
+        welcome.visibility = View.VISIBLE
+        messages.visibility = View.GONE
+        preferences.edit().remove(CHAT_HISTORY_KEY).apply()
+        status.text = "Chat history cleared"
+    }
+
+    private fun readApiKey(): String {
+        val ivValue = preferences.getString(API_KEY_IV, null) ?: return ""
+        val encryptedValue = preferences.getString(API_KEY_CIPHERTEXT, null) ?: return ""
+        val iv = android.util.Base64.decode(ivValue, android.util.Base64.NO_WRAP)
+        val ciphertext = android.util.Base64.decode(encryptedValue, android.util.Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateEncryptionKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+    }
+
+    private fun writeApiKey(value: String) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateEncryptionKey())
+        val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val saved = preferences.edit()
+            .putString(API_KEY_IV, android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP))
+            .putString(API_KEY_CIPHERTEXT, android.util.Base64.encodeToString(ciphertext, android.util.Base64.NO_WRAP))
+            .commit()
+        if (!saved) error("Could not save the encrypted API key")
+    }
+
+    private fun clearSavedApiKey() {
+        val saved = preferences.edit().remove(API_KEY_IV).remove(API_KEY_CIPHERTEXT).commit()
+        if (!saved) {
+            status.text = "Couldn't remove the saved API key"
+            return
+        }
+        apiKey = ""
+        status.text = "Saved API key removed"
+    }
+
+    private fun getOrCreateEncryptionKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build()
+        )
+        return generator.generateKey()
+    }
+
+    private fun readChatHistory() {
+        val saved = preferences.getString(CHAT_HISTORY_KEY, null) ?: return
+        try {
+            val entries = JSONArray(saved)
+            for (index in 0 until entries.length()) {
+                val entry = entries.getJSONObject(index)
+                chatHistory.add(
+                    ChatEntry(
+                        text = entry.getString("text"),
+                        fromUser = entry.getBoolean("fromUser"),
+                        hasPhoto = entry.optBoolean("hasPhoto")
+                    )
+                )
+            }
+        } catch (_: Exception) {
+            chatHistory.clear()
+            preferences.edit().remove(CHAT_HISTORY_KEY).apply()
+        }
+    }
+
+    private fun restoreChatHistory() {
+        if (chatHistory.isEmpty()) return
+        welcome.visibility = View.GONE
+        messages.visibility = View.VISIBLE
+        chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
+    }
+
+    private fun persistChatHistory() {
+        val json = JSONArray()
+        chatHistory.forEach { entry ->
+            json.put(
+                JSONObject()
+                    .put("text", entry.text)
+                    .put("fromUser", entry.fromUser)
+                    .put("hasPhoto", entry.hasPhoto)
+            )
+        }
+        preferences.edit().putString(CHAT_HISTORY_KEY, json.toString()).apply()
     }
 
     private fun toggleHandsFree() {
@@ -584,7 +779,14 @@ class RjAiActivity : Activity() {
         return false
     }
 
-    private fun addMessage(value: String, fromUser: Boolean, hasPhoto: Boolean = false) {
+    private fun addMessage(value: String, fromUser: Boolean, hasPhoto: Boolean = false, persist: Boolean = true) {
+        if (persist) {
+            chatHistory.add(ChatEntry(value, fromUser, hasPhoto))
+            if (chatHistory.size > MAX_HISTORY_ENTRIES) {
+                chatHistory.removeAt(0)
+            }
+            persistChatHistory()
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (fromUser) Gravity.END else Gravity.START
@@ -708,8 +910,21 @@ class RjAiActivity : Activity() {
     }
 
     companion object {
+        private const val PREFERENCES_NAME = "rj_ai_preferences"
+        private const val PROFILE_NAME_KEY = "profile_name"
+        private const val API_KEY_IV = "api_key_iv"
+        private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
+        private const val CHAT_HISTORY_KEY = "chat_history"
+        private const val KEY_ALIAS = "rj_ai_gemini_api_key"
+        private const val MAX_HISTORY_ENTRIES = 100
         private const val REQUEST_AUDIO = 103
         private const val REQUEST_IMAGE = 101
         private const val REQUEST_VOICE = 102
     }
+
+    private data class ChatEntry(
+        val text: String,
+        val fromUser: Boolean,
+        val hasPhoto: Boolean
+    )
 }

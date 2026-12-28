@@ -50,7 +50,6 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import java.net.HttpURLConnection
-import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
 import java.util.UUID
@@ -69,6 +68,8 @@ class RjAiActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var photoStatus: TextView
     private lateinit var handsFreeButton: TextView
+    private lateinit var coreOrb: AiCoreView
+    private lateinit var navButtons: List<TextView>
     private var apiKey = ""
     private var profileName = "Friend"
     private var chatHistory = mutableListOf<ChatEntry>()
@@ -87,18 +88,73 @@ class RjAiActivity : Activity() {
     private var visible = false
     private var tts: TextToSpeech? = null
     private var answerAnimator: ValueAnimator? = null
+    private var currentTab = HomeTab.HOME
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val restartListening = Runnable {
         if (handsFreeEnabled && visible && !waitingForResponse && !waitingForSpeech) beginListening()
     }
 
+    private fun buildBottomNavigation(): View {
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+            setBackgroundColor(hex("#091020"))
+        }
+        val items = listOf(
+            Triple("⌂", "Home", HomeTab.HOME),
+            Triple("▤", "Chat", HomeTab.CHAT),
+            Triple("✦", "Actions", HomeTab.ACTIONS),
+            Triple("◇", "Memory", HomeTab.MEMORY),
+            Triple("◉", "Profile", HomeTab.PROFILE)
+        )
+        navButtons = items.map { (icon, label, tab) ->
+            val item = TextView(this).apply {
+                text = "$icon\n$label"
+                textSize = 10f
+                gravity = Gravity.CENTER
+                setLineSpacing(0f, 0.9f)
+                typeface = Typeface.DEFAULT_BOLD
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { selectTab(tab) }
+            }
+            nav.addView(item, LinearLayout.LayoutParams(0, dp(52), 1f))
+            item
+        }
+        updateBottomNavigation()
+        return nav
+    }
+
+    private fun selectTab(tab: HomeTab) {
+        currentTab = tab
+        updateBottomNavigation()
+        when (tab) {
+            HomeTab.HOME -> startNewChat()
+            HomeTab.CHAT -> {
+                selectChats()
+                if (chatHistory.isEmpty()) composer.requestFocus()
+            }
+            HomeTab.ACTIONS -> showActions()
+            HomeTab.MEMORY -> showMemory()
+            HomeTab.PROFILE -> showSettings()
+        }
+    }
+
+    private fun updateBottomNavigation() {
+        if (!::navButtons.isInitialized) return
+        navButtons.forEachIndexed { index, button ->
+            val selected = index == currentTab.ordinal
+            button.setTextColor(hex(if (selected) "#64D9FF" else "#8592AD"))
+            button.background = rounded(if (selected) "#142747" else "#091020", 13)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(247, 248, 252)
-        window.navigationBarColor = Color.WHITE
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.statusBarColor = Color.rgb(5, 8, 20)
+        window.navigationBarColor = Color.rgb(5, 8, 20)
         tts = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
                 selectedVoiceName = preferences.getString(TTS_VOICE_KEY, null)
@@ -133,18 +189,26 @@ class RjAiActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        if (::coreOrb.isInitialized) coreOrb.setActive(true)
+        if (::rootFrame.isInitialized) {
+            for (index in 0..1) rootFrame.getChildAt(index)?.let { animateBackgroundOrb(it, index) }
+        }
         if (handsFreeEnabled && hasAudioPermission()) beginListening()
     }
 
     override fun onPause() {
         visible = false
+        if (::coreOrb.isInitialized) coreOrb.setActive(false)
+        if (::rootFrame.isInitialized) {
+            for (index in 0..1) rootFrame.getChildAt(index)?.animate()?.cancel()
+        }
         stopRecognizer()
         super.onPause()
     }
 
     private fun buildUi() {
         rootFrame = FrameLayout(this).apply {
-            setBackgroundColor(hex("#F6F7FC"))
+            setBackgroundColor(hex("#050814"))
         }
         addAnimatedBackground()
         val main = LinearLayout(this).apply {
@@ -171,6 +235,7 @@ class RjAiActivity : Activity() {
         page.addView(messages)
         scroller.addView(page)
         main.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        main.addView(buildBottomNavigation())
         main.addView(buildComposer())
         rootFrame.addView(main)
         rootFrame.addView(buildHistoryDrawer())
@@ -179,16 +244,16 @@ class RjAiActivity : Activity() {
 
     private fun addAnimatedBackground() {
         val colors = listOf(
-            Triple("#A9B9FF", 240, Gravity.TOP or Gravity.END),
-            Triple("#D2B9FF", 300, Gravity.BOTTOM or Gravity.START)
+            Triple("#155CFF", 260, Gravity.TOP or Gravity.END),
+            Triple("#7B26FF", 320, Gravity.BOTTOM or Gravity.START)
         )
         colors.forEachIndexed { index, (color, size, gravity) ->
             val orb = View(this).apply {
                 background = GradientDrawable(
                     GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(hex(color), hex("#F6F7FC"))
+                    intArrayOf(hex(color), hex("#050814"))
                 ).apply { shape = GradientDrawable.OVAL }
-                alpha = 0.22f
+                alpha = 0.16f
                 isClickable = false
             }
             rootFrame.addView(
@@ -198,7 +263,6 @@ class RjAiActivity : Activity() {
                     setMargins(margin, margin, margin, margin)
                 }
             )
-            orb.post { animateBackgroundOrb(orb, index) }
         }
     }
 
@@ -210,14 +274,14 @@ class RjAiActivity : Activity() {
             .setDuration(5200L + index * 700L)
             .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
             .withEndAction {
-                if (!isFinishing && !isDestroyed) {
+                if (visible && !isFinishing && !isDestroyed) {
                     orb.animate()
                         .translationX(if (index == 0) dp(20).toFloat() else -dp(22).toFloat())
                         .translationY(if (index == 0) -dp(28).toFloat() else dp(30).toFloat())
                         .alpha(0.18f)
                         .setDuration(5600L + index * 700L)
                         .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
-                        .withEndAction { if (!isFinishing && !isDestroyed) animateBackgroundOrb(orb, index) }
+                        .withEndAction { if (visible && !isFinishing && !isDestroyed) animateBackgroundOrb(orb, index) }
                         .start()
                 }
             }
@@ -236,9 +300,9 @@ class RjAiActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(20), dp(12), dp(18), dp(14))
-            setBackgroundColor(hex("#F6F7FC"))
+            setBackgroundColor(Color.TRANSPARENT)
         }
-        bar.addView(button("☰", "#FFFFFF", "#4E5BC8", 19f) {
+        bar.addView(button("☰", "#101B30", "#72DFFF", 19f) {
             refreshHistoryDrawer()
             findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.VISIBLE
         }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
@@ -256,49 +320,223 @@ class RjAiActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(11), 0, 0, 0)
         }
-        heading.addView(text("RJ AI", 17f, "#18213D", true))
-        heading.addView(text("YOUR PERSONAL ASSISTANT", 9f, "#8189A3", true).apply {
+        heading.addView(text("RJ AI", 17f, "#F2F6FF", true))
+        heading.addView(text(if (apiKey.isBlank()) "● LOCAL MODE" else "● AI READY", 8f, "#68DFFF", true).apply {
             letterSpacing = 0.1f
             setPadding(0, dp(2), 0, 0)
         })
         bar.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
         animateEntrance(heading, 45L)
-        handsFreeButton = button("◉  Hey RJ", "#E9ECFF", "#4E5BC8", 12f) { toggleHandsFree() }
+        handsFreeButton = button("◉  Hello RJ", "#112442", "#69DFFF", 12f) { toggleHandsFree() }
         bar.addView(handsFreeButton, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(8) })
-        bar.addView(button("⚙", "#FFFFFF", "#4E5BC8", 20f) { showSettings() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        bar.addView(button("⚙", "#101B30", "#72DFFF", 20f) { showSettings() }, LinearLayout.LayoutParams(dp(40), dp(40)))
         animateEntrance(bar)
         return bar
     }
 
     private fun buildHome(): LinearLayout {
         homeAnimationIndex = 0
-        val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val home = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(24))
+        }
         home.gravity = Gravity.CENTER_HORIZONTAL
-        home.setPadding(0, dp(70), 0, dp(24))
-        home.addView(text("✦", 42f, "#5368F7", true).apply {
+        home.addView(text("PERSONAL AI PHONE OPERATOR", 10f, "#66D9FF", true).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(18))
+            letterSpacing = 0.16f
+            setPadding(0, dp(10), 0, 0)
         })
-        home.addView(text("What can I help with?", 25f, "#18213D", true).apply {
+        coreOrb = AiCoreView(this)
+        home.addView(coreOrb, LinearLayout.LayoutParams(-1, dp(240)))
+        home.addView(text("Hello! I'm RJ.", 25f, "#F2F6FF", true).apply {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(8))
         })
-        home.addView(text("Start a new conversation with RJ AI.", 14f, "#737C96").apply {
+        home.addView(text("Your Phone. Your Intelligence. Your RJ.", 13f, "#A9B8D5").apply {
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(22))
+            setPadding(0, 0, 0, dp(6))
         })
-        home.addView(button("＋   New chat", "#5368F7", "#FFFFFF", 15f) {
-            composer.requestFocus()
-            status.text = "Type your message below"
-        }, LinearLayout.LayoutParams(-1, dp(52)))
-        home.addView(button("▧   Ask about a photo", "#FFFFFF", "#4E5BC8", 14f) {
-            pickImage()
-        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
-        home.addView(text("Your previous chats are in the ☰ menu.", 12f, "#8991A7").apply {
+        home.addView(text(
+            "Namaste! Main RJ hoon. Bataiye, aaj main aapki kya help kar sakta hoon?",
+            12f, "#A9B8D5"
+        ).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(25), 0, 0)
+            setPadding(dp(6), 0, dp(6), dp(6))
+        })
+        home.addView(text(greetingForTime(), 12f, "#9CAACA").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
+        })
+        home.addView(button("◉    Tap to speak", "#10244A", "#78DEFF", 14f) {
+            quickVoice()
+        }, LinearLayout.LayoutParams(dp(210), dp(46)))
+        home.addView(text("QUICK COMMANDS", 10f, "#66D9FF", true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(20), 0, dp(9))
+        })
+        val firstRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        firstRow.addView(action("▦", "Apps", "Open installed apps") { showInstalledApps() },
+            LinearLayout.LayoutParams(0, dp(106), 1f))
+        firstRow.addView(gap(dp(8)))
+        firstRow.addView(action("⌕", "Research", "Search the web") { startWebSearch() },
+            LinearLayout.LayoutParams(0, dp(106), 1f))
+        home.addView(firstRow)
+        val secondRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        secondRow.addView(action("◷", "Study timer", "Set a focus timer") { setTimer() },
+            LinearLayout.LayoutParams(0, dp(106), 1f))
+        secondRow.addView(gap(dp(8)))
+        secondRow.addView(action("▧", "Ask with photo", "Analyze a picture") {
+            pickImage()
+        }, LinearLayout.LayoutParams(0, dp(106), 1f))
+        home.addView(secondRow)
+        home.addView(text("Enable Hey RJ for hands-free listening.", 11f, "#8190AD").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
         })
         return home
+    }
+
+    private fun greetingForTime(): String {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val greeting = when (hour) {
+            in 5..11 -> "Good morning"
+            in 12..16 -> "Good afternoon"
+            in 17..21 -> "Good evening"
+            else -> "Namaste"
+        }
+        return "$greeting, ${profileName.ifBlank { "Friend" }}. What should we do?"
+    }
+
+    private fun showActions() {
+        val actions = arrayOf(
+            "Open Applications", "Internet Research", "Study Mode",
+            "Phone Settings", "Open Camera", "Open Maps", "Set a timer"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("RJ Smart Actions")
+            .setItems(actions) { _, index ->
+                when (index) {
+                    0 -> showInstalledApps()
+                    1 -> startWebSearch()
+                    2 -> sendSuggestedPrompt("Help me study. Ask which subject and topic I want to learn.")
+                    3 -> openAndroidSettings()
+                    4 -> openCamera()
+                    5 -> openMaps()
+                    6 -> setTimer()
+                }
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showMemory() {
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        panel.addView(text("Only save information you approve. It stays on this phone.", 13f, "#A9B8D5"))
+        val input = EditText(this).apply {
+            hint = "Add a preference or study note"
+            setTextColor(hex("#F2F6FF"))
+            setHintTextColor(hex("#8592AD"))
+            setText(preferences.getString(MEMORY_KEY, "").orEmpty())
+            minLines = 3
+            setBackgroundColor(hex("#101A2D"))
+        }
+        panel.addView(input)
+        AlertDialog.Builder(this)
+            .setTitle("RJ Personal Memory")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Delete memory") { _, _ ->
+                preferences.edit().remove(MEMORY_KEY).apply()
+                status.text = "Personal memory deleted from this device."
+            }
+            .setPositiveButton("Save") { _, _ ->
+                val value = input.text.toString().trim()
+                preferences.edit().putString(MEMORY_KEY, value).apply()
+                status.text = if (value.isBlank()) "Memory is empty." else "Saved locally on this device."
+            }
+            .show()
+    }
+
+    private fun showInstalledApps() {
+        val apps = packageManager.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+        ).distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.ROOT) }
+        if (apps.isEmpty()) {
+            status.text = "No launchable apps were found."
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Open an application")
+            .setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, index ->
+                val launch = packageManager.getLaunchIntentForPackage(apps[index].activityInfo.packageName)
+                if (launch != null) startActivity(launch) else status.text = "Could not open that app."
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun startWebSearch() {
+        val query = composer.text.toString().trim()
+        if (query.isBlank()) {
+            composer.hint = "Type a web search, then tap Research"
+            composer.requestFocus()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}")))
+            status.text = "Opened web search results."
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No browser is available on this phone."
+        }
+    }
+
+    private fun openAndroidSettings() {
+        try {
+            startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+            status.text = "Opened Android Settings."
+        } catch (_: ActivityNotFoundException) {
+            status.text = "Android Settings could not be opened."
+        }
+    }
+
+    private fun openCamera() {
+        try {
+            startActivity(Intent("android.media.action.IMAGE_CAPTURE"))
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No camera app is available."
+        }
+    }
+
+    private fun openMaps() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")))
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No maps app is available."
+        }
+    }
+
+    private fun setTimer() {
+        try {
+            startActivity(Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, 25 * 60)
+                .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "RJ AI Study Session")
+                .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false))
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No clock app supports setting a timer."
+        }
+    }
+
+    private fun sendSuggestedPrompt(prompt: String) {
+        selectTab(HomeTab.CHAT)
+        composer.setText(prompt)
+        composer.setSelection(composer.text.length)
     }
 
     private fun buildHistoryDrawer(): View {
@@ -311,7 +549,7 @@ class RjAiActivity : Activity() {
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(12), dp(12))
-            background = rounded("#FFFFFF", 0)
+            background = rounded("#091020", 0)
             isClickable = true
         }
         drawer.setOnClickListener { }
@@ -321,17 +559,17 @@ class RjAiActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
         }
-        heading.addView(text("RJ AI", 20f, "#18213D", true), LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(button("×", "#F1F2F8", "#68718B", 22f) {
+        heading.addView(text("RJ AI", 20f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(button("×", "#142039", "#9BAAC5", 22f) {
             overlay.visibility = View.GONE
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
         drawer.addView(heading)
-        drawer.addView(button("＋   New chat", "#EEF0FF", "#4E5BC8", 14f) {
+        drawer.addView(button("＋   New chat", "#10294B", "#73DCFF", 14f) {
             overlay.visibility = View.GONE
             startNewChat()
             composer.requestFocus()
         }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(18); bottomMargin = dp(18) })
-        drawer.addView(text("RECENT CHATS", 11f, "#8991A7", true).apply {
+        drawer.addView(text("RECENT CHATS", 11f, "#71DFFF", true).apply {
             letterSpacing = 0.08f
             setPadding(dp(4), 0, 0, dp(8))
         })
@@ -348,13 +586,13 @@ class RjAiActivity : Activity() {
         historyItems.removeAllViews()
         val savedChats = chatSessions.filter { it.messages.isNotEmpty() }.asReversed()
         if (savedChats.isEmpty()) {
-            historyItems.addView(text("Your chats will show up here.", 13f, "#8991A7").apply {
+            historyItems.addView(text("Your chats will show up here.", 13f, "#8999B6").apply {
                 setPadding(dp(5), dp(12), dp(5), dp(12))
             })
             return
         }
         savedChats.forEach { session ->
-            val row = button("◷   ${session.title}", "#FFFFFF", "#303A56", 14f) {
+            val row = button("◷   ${session.title}", "#0D1729", "#DDE8FF", 14f) {
                 findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.GONE
                 openChat(session.id)
             }
@@ -396,23 +634,23 @@ class RjAiActivity : Activity() {
         val shell = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(9), dp(14), dp(10))
-            setBackgroundColor(Color.WHITE)
+            setBackgroundColor(hex("#080E1D"))
             elevation = dp(8).toFloat()
         }
-        photoStatus = text("", 12f, "#5368F7", true).apply { visibility = View.GONE }
+        photoStatus = text("", 12f, "#68DFFF", true).apply { visibility = View.GONE }
         shell.addView(photoStatus)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded("#F1F2F8", 22)
+            background = rounded("#111A2C", 22).apply { setStroke(dp(1), hex("#314B76")) }
             setPadding(dp(6), dp(5), dp(6), dp(5))
         }
-        row.addView(button("+", "#E7EAF7", "#5368F7", 22f) { pickImage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
+        row.addView(button("+", "#14294A", "#72DFFF", 22f) { pickImage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
         composer = EditText(this).apply {
             hint = "Message RJ AI..."
             textSize = 15f
-            setTextColor(hex("#202945"))
-            setHintTextColor(hex("#9AA1B5"))
+            setTextColor(hex("#F2F6FF"))
+            setHintTextColor(hex("#899AB7"))
             setPadding(dp(11), dp(8), dp(6), dp(8))
             minLines = 1
             maxLines = 4
@@ -424,10 +662,10 @@ class RjAiActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false
         }
         row.addView(composer, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(button("●", "#F1F2F8", "#56617E", 15f) { quickVoice() }, LinearLayout.LayoutParams(dp(37), dp(41)))
-        row.addView(button("↑", "#5368F7", "#FFFFFF", 22f) { sendMessage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
+        row.addView(button("●", "#142039", "#72DFFF", 15f) { quickVoice() }, LinearLayout.LayoutParams(dp(37), dp(41)))
+        row.addView(button("↑", "#1676C9", "#FFFFFF", 22f) { sendMessage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
         shell.addView(row)
-        status = text("", 11f, "#737C96").apply {
+        status = text("", 11f, "#9CAACA").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(5), 0, 0)
         }
@@ -442,17 +680,17 @@ class RjAiActivity : Activity() {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(13), dp(8), dp(12))
-            background = rounded("#FFFFFF", 19).apply { setStroke(dp(1), hex("#ECEEF5")) }
+            background = rounded("#0D1729", 19).apply { setStroke(dp(1), hex("#27436A")) }
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
         }
-        card.addView(text(icon, 19f, "#5368F7", true).apply {
+        card.addView(text(icon, 19f, "#68DFFF", true).apply {
             gravity = Gravity.CENTER
-            background = rounded("#EEF0FF", 12)
+            background = rounded("#14294A", 12)
         }, LinearLayout.LayoutParams(dp(36), dp(36)))
-        card.addView(text(title, 14f, "#202945", true).apply { setPadding(0, dp(10), 0, dp(3)) })
-        card.addView(text(subtitle, 11f, "#858DA3"))
+        card.addView(text(title, 14f, "#E8F0FF", true).apply { setPadding(0, dp(10), 0, dp(3)) })
+        card.addView(text(subtitle, 11f, "#9CAACA"))
         animateEntrance(card, (homeAnimationIndex++ * 55L))
         card.setOnTouchListener { view, event ->
             when (event.action) {
@@ -475,10 +713,10 @@ class RjAiActivity : Activity() {
             setSingleLine(true)
             setText(profileName)
         }
-        panel.addView(text("PROFILE", 11f, "#77809D", true).apply { letterSpacing = 0.08f })
+        panel.addView(text("PROFILE", 11f, "#92A5C3", true).apply { letterSpacing = 0.08f })
         panel.addView(nameInput)
 
-        panel.addView(text("GEMINI API KEY", 11f, "#77809D", true).apply {
+        panel.addView(text("GEMINI API KEY", 11f, "#92A5C3", true).apply {
             letterSpacing = 0.08f
             setPadding(0, dp(17), 0, dp(3))
         })
@@ -489,7 +727,7 @@ class RjAiActivity : Activity() {
             setText(apiKey)
         }
         panel.addView(keyInput)
-        panel.addView(text("Encrypted on this device; it stays saved until you change or clear it.", 12f, "#8991A7").apply {
+        panel.addView(text("Encrypted on this device; it stays saved until you change or clear it.", 12f, "#A0AEC5").apply {
             setPadding(0, dp(4), 0, dp(10))
         })
         panel.addView(button("Remove saved API key", "#FFF0F0", "#B44545", 13f) {
@@ -501,24 +739,24 @@ class RjAiActivity : Activity() {
                 .show()
         }, LinearLayout.LayoutParams(-1, dp(40)))
 
-        panel.addView(text("CHAT HISTORY", 11f, "#77809D", true).apply {
+        panel.addView(text("CHAT HISTORY", 11f, "#92A5C3", true).apply {
             letterSpacing = 0.08f
             setPadding(0, dp(7), 0, dp(7))
         })
         panel.addView(button("View saved conversation", "#EEF0FF", "#4E5BC8", 14f) {
             showChatHistory()
         }, LinearLayout.LayoutParams(-1, dp(44)))
-        panel.addView(text("${chatSessions.count { it.messages.isNotEmpty() }} saved chats", 12f, "#8991A7").apply {
+        panel.addView(text("${chatSessions.count { it.messages.isNotEmpty() }} saved chats", 12f, "#A0AEC5").apply {
             setPadding(0, dp(5), 0, dp(7))
         })
-        panel.addView(text("VOICE", 11f, "#77809D", true).apply {
+        panel.addView(text("VOICE", 11f, "#92A5C3", true).apply {
             letterSpacing = 0.08f
             setPadding(0, dp(15), 0, dp(7))
         })
         panel.addView(button("Choose a free voice", "#EEF0FF", "#4E5BC8", 14f) {
             showVoicePicker()
         }, LinearLayout.LayoutParams(-1, dp(44)))
-        panel.addView(text(currentVoiceLabel(), 12f, "#8991A7").apply {
+        panel.addView(text(currentVoiceLabel(), 12f, "#A0AEC5").apply {
             setPadding(0, dp(5), 0, dp(4))
         })
         panel.addView(button("Get more voice packs", "#F5F6FA", "#4E5BC8", 13f) {
@@ -816,8 +1054,9 @@ class RjAiActivity : Activity() {
             waitingForResponse = false
             waitingForSpeech = false
             handsFreeButton.text = "◉  Hey RJ"
-            handsFreeButton.background = rounded("#E9ECFF", 20)
-            handsFreeButton.setTextColor(hex("#4E5BC8"))
+            handsFreeButton.background = rounded("#112442", 20)
+            handsFreeButton.setTextColor(hex("#69DFFF"))
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
             status.text = "Hands-free mode is off"
             return
         }
@@ -833,9 +1072,10 @@ class RjAiActivity : Activity() {
         handsFreeEnabled = true
         waitingForCommand = false
         handsFreeButton.text = "● Listening"
-        handsFreeButton.background = rounded("#E4F6ED", 20)
-        handsFreeButton.setTextColor(hex("#18834E"))
+        handsFreeButton.background = rounded("#123F5A", 20)
+        handsFreeButton.setTextColor(hex("#6BE8FF"))
         status.text = "Say “Hey RJ” to wake me. Listening only while this app is open."
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.LISTENING)
         beginListening()
     }
 
@@ -854,8 +1094,10 @@ class RjAiActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your question")
         }
         try {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.LISTENING)
             startActivityForResult(intent, REQUEST_VOICE)
         } catch (_: ActivityNotFoundException) {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.ERROR)
             status.text = "No speech recognition app is available"
         }
     }
@@ -872,11 +1114,14 @@ class RjAiActivity : Activity() {
                             if (handsFreeEnabled) status.text = if (waitingForCommand) "I'm listening for your question..." else "Listening for “Hey RJ”..."
                         }
                         override fun onBeginningOfSpeech() { }
-                        override fun onRmsChanged(rmsdB: Float) { }
+                        override fun onRmsChanged(rmsdB: Float) {
+                            if (::coreOrb.isInitialized) coreOrb.setAmplitude((rmsdB / 12f).coerceIn(0f, 1f))
+                        }
                         override fun onBufferReceived(buffer: ByteArray?) { }
                         override fun onEndOfSpeech() { }
                         override fun onError(error: Int) {
                             if (!handsFreeEnabled) return
+                            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.LISTENING)
                             if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                 handsFreeEnabled = false
                                 status.text = "Microphone permission is needed for hands-free mode"
@@ -935,6 +1180,7 @@ class RjAiActivity : Activity() {
                 speakHandsFree("Yes? I'm listening.")
             }
         } else {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
             status.text = "Listening for “Hey RJ”..."
             scheduleListening(250L)
         }
@@ -949,6 +1195,7 @@ class RjAiActivity : Activity() {
         waitingForResponse = false
         if (!handsFreeEnabled || !visible) return
         waitingForSpeech = true
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.SPEAKING)
         handler.removeCallbacks(restartListening)
         stopRecognizer()
         if (!ttsReady || !applySavedVoice() ||
@@ -967,6 +1214,7 @@ class RjAiActivity : Activity() {
     private fun resumeAfterSpeech() {
         handler.post {
             waitingForSpeech = false
+            if (::coreOrb.isInitialized) coreOrb.setState(if (handsFreeEnabled) AiCoreView.State.LISTENING else AiCoreView.State.IDLE)
             if (handsFreeEnabled && visible) scheduleListening(350L)
         }
     }
@@ -987,8 +1235,9 @@ class RjAiActivity : Activity() {
 
     private fun updateHandsFreeButton(enabled: Boolean) {
         handsFreeButton.text = if (enabled) "● Listening" else "◉  Hey RJ"
-        handsFreeButton.background = rounded(if (enabled) "#E4F6ED" else "#E9ECFF", 20)
-        handsFreeButton.setTextColor(hex(if (enabled) "#18834E" else "#4E5BC8"))
+        handsFreeButton.background = rounded(if (enabled) "#123F5A" else "#112442", 20)
+        handsFreeButton.setTextColor(hex(if (enabled) "#6BE8FF" else "#69DFFF"))
+        if (::coreOrb.isInitialized) coreOrb.setState(if (enabled) AiCoreView.State.LISTENING else AiCoreView.State.IDLE)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -1009,12 +1258,14 @@ class RjAiActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_VOICE && resultCode == RESULT_OK) {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
                 composer.setText(spoken)
                 composer.setSelection(composer.text.length)
             }
         } else if (requestCode == REQUEST_IMAGE && resultCode == RESULT_OK) {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.THINKING)
             imageUri = data?.data
             photoStatus.text = "▧  Photo attached  ·  tap + to change"
             photoStatus.visibility = if (imageUri == null) View.GONE else View.VISIBLE
@@ -1070,6 +1321,7 @@ class RjAiActivity : Activity() {
             return
         }
         if (apiKey.isBlank()) {
+            if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.ERROR)
             status.text = "Add your Google Gemini API key in Settings to get AI answers"
             waitingForResponse = false
             stopRecognizer()
@@ -1077,11 +1329,13 @@ class RjAiActivity : Activity() {
             return
         }
         val speakAnswer = handsFreeEnabled || fromHandsFree
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.THINKING)
         waitingForResponse = speakAnswer
         if (speakAnswer) stopRecognizer()
         selectChats()
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
+        val previousMessages = chatHistory.takeLast(12).toList()
         addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
         val responseChatId = activeChatId ?: return
         composer.text.clear()
@@ -1092,16 +1346,18 @@ class RjAiActivity : Activity() {
         worker.execute {
             try {
                 val bytes = attached?.let { loadPhoto(it) }
-                val answer = askGemini(apiKey, prompt, bytes)
+                val answer = askGemini(apiKey, prompt, bytes, previousMessages)
                 runOnUiThread {
                     stopAnswerAnimation()
                     addMessage(answer, false, chatId = responseChatId)
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
                         status.text = "RJ AI is replying..."
+                        coreOrb.setState(AiCoreView.State.SPEAKING)
                         speakHandsFree(answer)
                     } else {
                         waitingForResponse = false
+                        coreOrb.setState(AiCoreView.State.IDLE)
                         status.text = if (handsFreeEnabled) "Say “Hey RJ” when you need me." else ""
                     }
                 }
@@ -1110,6 +1366,7 @@ class RjAiActivity : Activity() {
                     stopAnswerAnimation()
                     val message = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
                     status.text = message
+                    if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.ERROR)
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
                         speakHandsFree("Sorry, I couldn't get an answer. Please check the app.")
@@ -1177,18 +1434,18 @@ class RjAiActivity : Activity() {
         val bubble = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(15), dp(12), dp(15), dp(12))
-            background = if (fromUser) rounded("#5368F7", 20) else rounded("#FFFFFF", 20).apply {
-                setStroke(dp(1), hex("#ECEEF5"))
+            background = if (fromUser) rounded("#155CCB", 20) else rounded("#0D1729", 20).apply {
+                setStroke(dp(1), hex("#27436A"))
             }
         }
-        if (!fromUser) bubble.addView(text("✦  RJ AI", 10f, "#5368F7", true).apply { setPadding(0, 0, 0, dp(6)) })
+        if (!fromUser) bubble.addView(text("✦  RJ", 10f, "#68DFFF", true).apply { setPadding(0, 0, 0, dp(6)) })
         if (hasPhoto) bubble.addView(text("▧  Photo attached", 12f, if (fromUser) "#E7E9FF" else "#68718B").apply {
             setPadding(0, 0, 0, dp(5))
         })
-        val messageText = text(value, 15f, if (fromUser) "#FFFFFF" else "#26304C")
+        val messageText = text(value, 15f, "#E4EDFF")
         if (!fromUser) messageText.text = formatAssistantMessage(value)
         bubble.addView(messageText)
-        if (!fromUser) bubble.addView(button("▶  Listen", "#EEF0FF", "#5368F7", 12f) {
+        if (!fromUser) bubble.addView(button("▶  Listen", "#14294A", "#68DFFF", 12f) {
             speak(value, "rj-ai-answer")
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(8) })
         row.addView(bubble, LinearLayout.LayoutParams(if (fromUser) dp(300) else dp(320), -2))
@@ -1268,7 +1525,7 @@ class RjAiActivity : Activity() {
             if (heading != null && lineEnd > lineStart) {
                 output.setSpan(StyleSpan(Typeface.BOLD), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 output.setSpan(RelativeSizeSpan(1.12f), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                output.setSpan(ForegroundColorSpan(hex("#18213D")), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                output.setSpan(ForegroundColorSpan(hex("#C7E9FF")), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
         }
         return output
@@ -1362,6 +1619,7 @@ class RjAiActivity : Activity() {
     }
 
     private fun speak(value: String, utteranceId: String) {
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.SPEAKING)
         if (!ttsReady || !applySavedVoice() ||
             tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS
         ) {
@@ -1401,20 +1659,42 @@ class RjAiActivity : Activity() {
         return output.toByteArray()
     }
 
-    private fun askGemini(key: String, prompt: String, photo: ByteArray?): String {
-        val parts = JSONArray().put(JSONObject().put("text",
-            "You are a helpful, accurate assistant. Answer clearly and state uncertainty when needed. User question: ${prompt.ifBlank { "Describe the attached photo." }}"))
+    private fun askGemini(
+        key: String,
+        prompt: String,
+        photo: ByteArray?,
+        previousMessages: List<ChatEntry>
+    ): String {
+        val systemInstruction = buildString {
+            append("You are RJ, a helpful personal assistant. Understand Hindi, English, and Hinglish; reply in the user's language. ")
+            append("Use conversation context, explain clearly, and admit uncertainty rather than inventing facts.")
+            val memory = preferences.getString(MEMORY_KEY, "").orEmpty().trim()
+            if (memory.isNotEmpty()) append("\nUser-approved personal memory (use only when relevant): $memory")
+        }
+        val contents = JSONArray()
+        previousMessages.forEach { entry ->
+            contents.put(
+                JSONObject()
+                    .put("role", if (entry.fromUser) "user" else "model")
+                    .put("parts", JSONArray().put(JSONObject().put("text", entry.text)))
+            )
+        }
+        val parts = JSONArray().put(JSONObject().put("text", prompt.ifBlank { "Describe the attached photo." }))
         if (photo != null) parts.put(JSONObject().put("inline_data", JSONObject()
             .put("mime_type", "image/jpeg")
             .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts))).toString()
-        val encoded = URLEncoder.encode(key, "UTF-8")
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$encoded").openConnection() as HttpURLConnection).apply {
+        contents.put(JSONObject().put("role", "user").put("parts", parts))
+        val body = JSONObject()
+            .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
+            .put("contents", contents)
+            .toString()
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
             readTimeout = 60000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            setRequestProperty("x-goog-api-key", key)
         }
         try {
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
@@ -1489,6 +1769,7 @@ class RjAiActivity : Activity() {
         if (::rootFrame.isInitialized) {
             for (index in 0 until rootFrame.childCount) rootFrame.getChildAt(index).animate().cancel()
         }
+        if (::coreOrb.isInitialized) coreOrb.setActive(false)
         worker.shutdownNow()
         tts?.shutdown()
         super.onDestroy()
@@ -1501,6 +1782,7 @@ class RjAiActivity : Activity() {
         private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
         private const val CHAT_HISTORY_KEY = "chat_history"
         private const val TTS_VOICE_KEY = "tts_voice_name"
+        private const val MEMORY_KEY = "approved_personal_memory"
         private const val KEY_ALIAS = "rj_ai_gemini_api_key"
         private const val MAX_HISTORY_ENTRIES = 100
         private const val MAX_SAVED_CHATS = 50
@@ -1509,6 +1791,8 @@ class RjAiActivity : Activity() {
         private const val REQUEST_IMAGE = 101
         private const val REQUEST_VOICE = 102
     }
+
+    private enum class HomeTab { HOME, CHAT, ACTIONS, MEMORY, PROFILE }
 
     private data class ChatEntry(
         val text: String,

@@ -2,6 +2,8 @@
 
 RJ AI is a personal Android assistant powered by Google Gemini. It includes a chat-first home screen, a sidebar for previous conversations titled from their first message, photo questions, voice input, spoken answers, app launching by typed command, SMS drafts, and an opt-in hands-free **Hey RJ** listening mode.
 
+The current command-center update adds a dark neon home, a lightweight Canvas holographic core with idle/listening/thinking/speaking/error states, five working navigation destinations, approved local notes, and Android-intent actions for installed apps, web search, camera, maps, settings, and timers. Conversation context and the user's approved note are included in Gemini requests.
+
 ## Install on your Android phone
 
 1. Open the repository's **Actions** tab and select the latest successful **Build Android APK** run.
@@ -25,6 +27,10 @@ This debug APK is intended for personal testing, not Play Store distribution.
 - Chat messages use short fade/slide animations, and mathematical notation such as `\Delta` and subscripts is rendered as readable symbols.
 
 The app does not silently send SMS or control other apps. When a Gemini request fails, RJ AI displays the HTTP status and Google's API error detail to help diagnose an invalid key, disabled API access, quota, or connectivity issue.
+
+## Current integration limits
+
+This existing repository is Kotlin-based, so the new Android implementation follows its Kotlin project structure rather than converting the app to Java. Gemini requests still use the API key entered by the user and stored encrypted on-device; a deployed secure backend and Firebase project credentials were not provided. Google sign-in, Room/SQLite storage, persistent background wake-word service, PDF/TXT understanding, and full multi-step action planning are not included in this update. The Memory tab is an editable local note, not a database-backed semantic memory service.
 
 ## Build
 

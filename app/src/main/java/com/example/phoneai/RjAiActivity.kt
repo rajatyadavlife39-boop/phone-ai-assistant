@@ -468,12 +468,14 @@ class RjAiActivity : Activity() {
                 val newName = nameInput.text.toString().trim().ifBlank { "Friend" }
                 val newKey = keyInput.text.toString().trim()
                 try {
-                    if (newKey.isNotBlank() && newKey != apiKey) writeApiKey(newKey)
+                    if (newKey.isNotBlank() && newKey != apiKey) {
+                        writeApiKey(newKey)
+                        apiKey = newKey
+                    }
                     profileName = newName
                     if (!preferences.edit().putString(PROFILE_NAME_KEY, profileName).commit()) {
                         error("Could not save your profile on this device")
                     }
-                    apiKey = if (newKey.isNotBlank()) newKey else apiKey
                     status.text = if (apiKey.isBlank()) "Add a Gemini API key in Settings to get AI answers" else "Settings saved on this device"
                     dialog.dismiss()
                     if (handsFreeEnabled) scheduleListening(350L)
@@ -615,6 +617,7 @@ class RjAiActivity : Activity() {
             .putString(API_KEY_CIPHERTEXT, android.util.Base64.encodeToString(ciphertext, android.util.Base64.NO_WRAP))
             .commit()
         if (!saved) error("Could not save the encrypted API key")
+        if (readApiKey() != value) error("The saved API key could not be verified")
     }
 
     private fun clearSavedApiKey() {

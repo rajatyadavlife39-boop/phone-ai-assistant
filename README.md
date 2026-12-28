@@ -25,6 +25,8 @@ RJ AI 2.1 upgrades the existing Kotlin Android app and preserves its v2.0 Gemini
 4. Download `RJ-AI-v2.1-APK` for the APK and `RJ-AI-v2.1-Source` for the editable project ZIP from the same successful Actions run.
 5. In RJ AI Settings, enter your Gemini API key to use online AI.
 
+**Upgrade warning:** this CI APK uses a new generated debug signing key that does not match v2.0. Android requires uninstalling v2.0 before installing v2.1. Uninstalling clears saved chats, notes, and the encrypted API key. Enter the key again after installing. Seamless future updates require one stable private signing key.
+
 **Upgrade warning:** CI debug builds use newly generated signing keys. The v2.1 certificate will not match earlier v2.0 CI APKs. Android requires uninstalling v2.0 before installing v2.1; this deletes local conversations, memory and the encrypted API key. Enter the key again after installation. Future seamless updates require configuring and protecting one stable signing key.
 
 ## Honest integration limits and setup needs

@@ -18,6 +18,7 @@ This debug APK is intended for personal testing, not Play Store distribution.
 - Open **Settings** with the gear button in the header.
 - Tap **Hey RJ** and allow microphone access to enable hands-free voice conversation while the app stays open. Say **“Hey RJ”** followed by your question, or say the wake phrase, wait for RJ AI's spoken “Yes? I'm listening,” then ask. RJ AI speaks its answer and listens again for the next wake phrase. Tap **Listening** to turn this mode off. Android stops listening in the background; wake-word listening depends on Android's speech recognition service and is not Google's system-level always-on hotword.
 - In **Settings → Voice**, choose and preview a free text-to-speech voice already available on your phone. Use **Get more voice packs** to open Android's voice-data installer; availability and downloads depend on your phone's installed TTS engine. Your selection is remembered on the device.
+- RJ AI reapplies the saved voice before each spoken reply and shows an error if the phone's TTS engine cannot activate it. The chat background has a subtle, continuously moving color animation.
 - Type `open app: YouTube` to launch a matching installed app.
 - Type `send sms to +15551234567: Hello` to open an SMS draft. Review it in your messaging app and tap **Send** yourself.
 - Open **Settings** to set your profile name, update or remove the saved API key, view your saved conversation, or clear chat history. Chat history stays on this device.

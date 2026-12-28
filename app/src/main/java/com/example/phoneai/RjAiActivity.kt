@@ -101,9 +101,12 @@ class RjAiActivity : Activity() {
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         tts = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
-                ttsReady = (tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
                 selectedVoiceName = preferences.getString(TTS_VOICE_KEY, null)
-                applySavedVoice()
+                val languageResult = tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                ttsReady = languageResult >= TextToSpeech.LANG_AVAILABLE
+                if (!applySavedVoice() && ::status.isInitialized) {
+                    status.text = "Your saved voice is unavailable. Choose another voice in Settings."
+                }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) = resumeAfterSpeech()
@@ -143,9 +146,10 @@ class RjAiActivity : Activity() {
         rootFrame = FrameLayout(this).apply {
             setBackgroundColor(hex("#F6F7FC"))
         }
+        addAnimatedBackground()
         val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(hex("#F6F7FC"))
+            setBackgroundColor(Color.TRANSPARENT)
         }
         main.addView(buildTopBar())
         scroller = ScrollView(this).apply {
@@ -171,6 +175,53 @@ class RjAiActivity : Activity() {
         rootFrame.addView(main)
         rootFrame.addView(buildHistoryDrawer())
         setContentView(rootFrame)
+    }
+
+    private fun addAnimatedBackground() {
+        val colors = listOf(
+            Triple("#A9B9FF", 240, Gravity.TOP or Gravity.END),
+            Triple("#D2B9FF", 300, Gravity.BOTTOM or Gravity.START)
+        )
+        colors.forEachIndexed { index, (color, size, gravity) ->
+            val orb = View(this).apply {
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(hex(color), hex("#F6F7FC"))
+                ).apply { shape = GradientDrawable.OVAL }
+                alpha = 0.22f
+                isClickable = false
+            }
+            rootFrame.addView(
+                orb,
+                FrameLayout.LayoutParams(dp(size), dp(size), gravity).apply {
+                    val margin = dp(-70)
+                    setMargins(margin, margin, margin, margin)
+                }
+            )
+            orb.post { animateBackgroundOrb(orb, index) }
+        }
+    }
+
+    private fun animateBackgroundOrb(orb: View, index: Int) {
+        orb.animate()
+            .translationX(if (index == 0) -dp(28).toFloat() else dp(32).toFloat())
+            .translationY(if (index == 0) dp(42).toFloat() else -dp(35).toFloat())
+            .alpha(0.35f)
+            .setDuration(5200L + index * 700L)
+            .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+            .withEndAction {
+                if (!isFinishing && !isDestroyed) {
+                    orb.animate()
+                        .translationX(if (index == 0) dp(20).toFloat() else -dp(22).toFloat())
+                        .translationY(if (index == 0) -dp(28).toFloat() else dp(30).toFloat())
+                        .alpha(0.18f)
+                        .setDuration(5600L + index * 700L)
+                        .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+                        .withEndAction { if (!isFinishing && !isDestroyed) animateBackgroundOrb(orb, index) }
+                        .start()
+                }
+            }
+            .start()
     }
 
     private fun selectChats() {
@@ -517,9 +568,11 @@ class RjAiActivity : Activity() {
     }
 
     private fun currentVoiceLabel(): String {
-        val selected = tts?.voice
-        return if (selected == null) "Using your phone's default voice"
-        else "${selected.locale.displayName} · ${selected.name}${if (selected.isNetworkConnectionRequired) " · online" else " · offline"}"
+        val selected = selectedVoiceName?.let { name -> availableVoices().firstOrNull { it.name == name } }
+        if (selectedVoiceName != null && selected == null) return "Saved voice is not installed; using phone default"
+        return selected?.let {
+            "${it.locale.displayName} · ${it.name}${if (it.isNetworkConnectionRequired) " · online" else " · offline"}"
+        } ?: "Using your phone's default voice"
     }
 
     private fun showVoicePicker() {
@@ -537,36 +590,47 @@ class RjAiActivity : Activity() {
             val quality = if (voice.isNetworkConnectionRequired) "Online" else "Offline"
             "${voice.locale.displayName} · ${voice.name} ($quality)"
         }.toTypedArray()
-        val currentIndex = voices.indexOfFirst { it.name == tts?.voice?.name }.coerceAtLeast(0)
+        val currentIndex = voices.indexOfFirst { it.name == selectedVoiceName }.coerceAtLeast(0)
         AlertDialog.Builder(this)
             .setTitle("Free voices on this phone")
             .setSingleChoiceItems(labels, currentIndex) { dialog, index ->
-                selectVoice(voices[index])
-                dialog.dismiss()
+                if (selectVoice(voices[index])) dialog.dismiss()
             }
             .setNeutralButton("Preview current voice") { _, _ ->
-                if (ttsReady) tts?.speak("Hello, I'm RJ AI. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "rj-ai-voice-preview")
+                speak("Hello, I'm RJ AI. How can I help you today?", "rj-ai-voice-preview")
             }
             .setNegativeButton("Done", null)
             .show()
     }
 
-    private fun selectVoice(voice: Voice) {
-        val result = tts?.setVoice(voice) ?: TextToSpeech.ERROR
-        if (result != TextToSpeech.SUCCESS) {
-            status.text = "This voice isn't available. Try another voice pack."
-            return
+    private fun selectVoice(voice: Voice): Boolean {
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            status.text = "Text-to-speech is still loading. Try selecting the voice again."
+            return false
+        }
+        val result = engine.setVoice(voice)
+        if (result != TextToSpeech.SUCCESS || engine.voice?.name != voice.name) {
+            status.text = "Your phone's speech engine couldn't activate this voice. Try another installed voice."
+            return false
+        }
+        val previousVoiceName = selectedVoiceName
+        if (!preferences.edit().putString(TTS_VOICE_KEY, voice.name).commit()) {
+            previousVoiceName?.let { tts?.voices?.firstOrNull { saved -> saved.name == it }?.let(engine::setVoice) }
+            status.text = "Couldn't save the selected voice on this device."
+            return false
         }
         selectedVoiceName = voice.name
-        preferences.edit().putString(TTS_VOICE_KEY, voice.name).apply()
         status.text = "Voice changed to ${voice.locale.displayName}"
-        if (ttsReady) tts?.speak("Hello, I'm RJ AI. How can I help you today?", TextToSpeech.QUEUE_FLUSH, null, "rj-ai-voice-preview")
+        speak("Hello, I'm RJ AI. How can I help you today?", "rj-ai-voice-preview")
+        return true
     }
 
-    private fun applySavedVoice() {
-        val savedName = selectedVoiceName ?: return
-        val savedVoice = tts?.voices?.firstOrNull { it.name == savedName } ?: return
-        tts?.setVoice(savedVoice)
+    private fun applySavedVoice(): Boolean {
+        val savedName = selectedVoiceName ?: return true
+        val engine = tts ?: return false
+        val savedVoice = engine.voices?.firstOrNull { it.name == savedName } ?: return false
+        return engine.setVoice(savedVoice) == TextToSpeech.SUCCESS && engine.voice?.name == savedName
     }
 
     private fun openTtsVoiceSettings() {
@@ -887,8 +951,15 @@ class RjAiActivity : Activity() {
         waitingForSpeech = true
         handler.removeCallbacks(restartListening)
         stopRecognizer()
-        if (!ttsReady || tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "rj-ai-hands-free") != TextToSpeech.SUCCESS) {
+        if (!ttsReady || !applySavedVoice() ||
+            tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "rj-ai-hands-free") != TextToSpeech.SUCCESS
+        ) {
             waitingForSpeech = false
+            status.text = if (!applySavedVoice()) {
+                "The selected voice is unavailable. Choose another voice in Settings."
+            } else {
+                "Couldn't play the selected voice. Choose another voice in Settings."
+            }
             scheduleListening(500L)
         }
     }
@@ -1291,8 +1362,14 @@ class RjAiActivity : Activity() {
     }
 
     private fun speak(value: String, utteranceId: String) {
-        if (tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.ERROR) {
-            status.text = "Couldn't play this voice. Choose another voice in Settings."
+        if (!ttsReady || !applySavedVoice() ||
+            tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.SUCCESS
+        ) {
+            status.text = if (!applySavedVoice()) {
+                "The selected voice is unavailable. Choose another voice in Settings."
+            } else {
+                "Couldn't play the selected voice. Check your phone's text-to-speech settings."
+            }
         }
     }
 
@@ -1409,6 +1486,9 @@ class RjAiActivity : Activity() {
         stopRecognizer()
         handler.removeCallbacksAndMessages(null)
         stopAnswerAnimation()
+        if (::rootFrame.isInitialized) {
+            for (index in 0 until rootFrame.childCount) rootFrame.getChildAt(index).animate().cancel()
+        }
         worker.shutdownNow()
         tts?.shutdown()
         super.onDestroy()

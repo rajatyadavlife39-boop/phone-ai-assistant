@@ -31,6 +31,7 @@ import android.animation.ValueAnimator
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import android.text.SpannableStringBuilder
@@ -70,6 +71,10 @@ class RjAiActivity : Activity() {
     private lateinit var handsFreeButton: TextView
     private lateinit var coreOrb: AiCoreView
     private lateinit var navButtons: List<TextView>
+    private var actionStatus: TextView? = null
+    private var memoryEnabled = true
+    private var selectedStudySubject = "Physics"
+    private var studyTopic = ""
     private var apiKey = ""
     private var profileName = "Friend"
     private var chatHistory = mutableListOf<ChatEntry>()
@@ -110,8 +115,9 @@ class RjAiActivity : Activity() {
             Triple("⌂", "Home", HomeTab.HOME),
             Triple("▤", "Chat", HomeTab.CHAT),
             Triple("✦", "Actions", HomeTab.ACTIONS),
+            Triple("✎", "Study", HomeTab.STUDY),
             Triple("◇", "Memory", HomeTab.MEMORY),
-            Triple("◉", "Profile", HomeTab.PROFILE)
+            Triple("⚙", "Settings", HomeTab.SETTINGS)
         )
         navButtons = items.map { (icon, label, tab) ->
             val item = TextView(this).apply {
@@ -137,12 +143,14 @@ class RjAiActivity : Activity() {
         when (tab) {
             HomeTab.HOME -> startNewChat()
             HomeTab.CHAT -> {
+                showChatPage()
                 selectChats()
                 if (chatHistory.isEmpty()) composer.requestFocus()
             }
             HomeTab.ACTIONS -> showActions()
+            HomeTab.STUDY -> showStudy()
             HomeTab.MEMORY -> showMemory()
-            HomeTab.PROFILE -> showSettings()
+            HomeTab.SETTINGS -> showSettings()
         }
     }
 
@@ -177,6 +185,7 @@ class RjAiActivity : Activity() {
             }
         }
         profileName = preferences.getString(PROFILE_NAME_KEY, "Friend") ?: "Friend"
+        memoryEnabled = preferences.getBoolean(MEMORY_ENABLED_KEY, true)
         try {
             apiKey = readApiKey()
         } catch (error: Exception) {
@@ -295,8 +304,15 @@ class RjAiActivity : Activity() {
     private fun selectChats() {
         welcome.visibility = if (chatHistory.isEmpty()) View.VISIBLE else View.GONE
         messages.visibility = if (chatHistory.isEmpty()) View.GONE else View.VISIBLE
+        if (welcome.parent !== page || messages.parent !== page) showChatPage()
         status.text = if (chatHistory.isEmpty()) "Start a new chat by typing below." else ""
         if (chatHistory.isNotEmpty()) scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showChatPage() {
+        page.removeAllViews()
+        page.addView(welcome)
+        page.addView(messages)
     }
 
     private fun buildTopBar(): View {
@@ -325,7 +341,7 @@ class RjAiActivity : Activity() {
             setPadding(dp(11), 0, 0, 0)
         }
         heading.addView(text("RJ AI", 17f, "#F2F6FF", true))
-        heading.addView(text(if (apiKey.isBlank()) "● LOCAL MODE" else "● AI READY", 8f, "#68DFFF", true).apply {
+        heading.addView(text(if (apiKey.isBlank()) "● OFFLINE TOOLS" else "● GEMINI KEY SAVED", 8f, "#68DFFF", true).apply {
             letterSpacing = 0.1f
             setPadding(0, dp(2), 0, 0)
         })
@@ -333,7 +349,7 @@ class RjAiActivity : Activity() {
         animateEntrance(heading, 45L)
         handsFreeButton = button("◉  Hello RJ", "#112442", "#69DFFF", 12f) { toggleHandsFree() }
         bar.addView(handsFreeButton, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(8) })
-        bar.addView(button("⚙", "#101B30", "#72DFFF", 20f) { showSettings() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        bar.addView(button("⚙", "#101B30", "#72DFFF", 20f) { selectTab(HomeTab.SETTINGS) }, LinearLayout.LayoutParams(dp(40), dp(40)))
         animateEntrance(bar)
         return bar
     }
@@ -396,7 +412,17 @@ class RjAiActivity : Activity() {
             pickImage()
         }, LinearLayout.LayoutParams(0, dp(106), 1f))
         home.addView(secondRow)
-        home.addView(text("Enable Hey RJ for hands-free listening.", 11f, "#8190AD").apply {
+        val thirdRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        thirdRow.addView(action("▤", "Documents", "Ask about PDF or TXT") { pickDocument() },
+            LinearLayout.LayoutParams(0, dp(106), 1f))
+        thirdRow.addView(gap(dp(8)))
+        thirdRow.addView(action("✎", "Study Mode", "Class 11 PCM + CS") { selectTab(HomeTab.STUDY) },
+            LinearLayout.LayoutParams(0, dp(106), 1f))
+        home.addView(thirdRow)
+        home.addView(text("Enable hands-free mode and say “Hello RJ” to wake me.", 11f, "#8190AD").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)
         })
@@ -415,56 +441,227 @@ class RjAiActivity : Activity() {
     }
 
     private fun showActions() {
-        val actions = arrayOf(
-            "Open Applications", "Internet Research", "Study Mode",
-            "Phone Settings", "Open Camera", "Open Maps", "Set a timer"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("RJ Smart Actions")
-            .setItems(actions) { _, index ->
-                when (index) {
-                    0 -> showInstalledApps()
-                    1 -> startWebSearch()
-                    2 -> sendSuggestedPrompt("Help me study. Ask which subject and topic I want to learn.")
-                    3 -> openAndroidSettings()
-                    4 -> openCamera()
-                    5 -> openMaps()
-                    6 -> setTimer()
-                }
+        val panel = pagePanel()
+        panel.addView(text("ACTION CENTER", 11f, "#69DFFF", true).apply { letterSpacing = 0.12f })
+        panel.addView(text("Plan supported phone actions before launching them. Sensitive actions always open a review step.", 14f, "#CDD9EF").apply {
+            setPadding(0, dp(7), 0, dp(12))
+        })
+        actionStatus = text("Ready. Type a command below, then preview it.", 12f, "#88A0C3").apply {
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded("#101A2D", 14).apply { setStroke(dp(1), hex("#27436A")) }
+        }
+        panel.addView(actionStatus)
+        panel.addView(button("Preview command in message box", "#152C50", "#74DEFF", 14f) {
+            val plan = ActionPlanner.parse(composer.text.toString())
+            if (plan == null) {
+                actionStatus?.text = "No supported command found. Try “Open YouTube and set a 20-minute timer”."
+            } else {
+                actionStatus?.text = plan.summary()
+                confirmAndExecutePlan(plan)
             }
-            .setNegativeButton("Close", null)
-            .show()
+        }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(12) })
+        panel.addView(text("QUICK ACTIONS", 11f, "#69DFFF", true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(20), 0, dp(8))
+        })
+        listOf(
+            Triple("▦", "Installed apps", "Choose an app to open") to { showInstalledApps() },
+            Triple("⚙", "Android Settings", "Open device settings") to { openAndroidSettings() },
+            Triple("⌕", "Web search", "Open browser search") to { startWebSearch() },
+            Triple("◷", "25-minute timer", "Open the clock app") to { setTimer() },
+            Triple("▧", "Camera", "Open the camera app") to { openCamera() },
+            Triple("⌖", "Maps", "Open a maps app") to { openMaps() }
+        ).forEach { (item, onClick) ->
+            val (icon, title, caption) = item
+            panel.addView(action(icon, title, caption, onClick), LinearLayout.LayoutParams(-1, dp(78)).apply {
+                bottomMargin = dp(7)
+            })
+        }
+        panel.addView(text("Try: “Open YouTube and search Class 11 thermodynamics, then set a 45-minute timer.”", 12f, "#94A6C4").apply {
+            setPadding(dp(3), dp(8), dp(3), 0)
+        })
+        setPageContent(panel)
+    }
+
+    private fun showStudy() {
+        val panel = pagePanel()
+        panel.addView(text("CLASS 11 STUDY MODE", 11f, "#69DFFF", true).apply { letterSpacing = 0.12f })
+        panel.addView(text("PCM + Computer Science. Choose a subject and ask RJ for notes, practice, or revision.", 14f, "#CDD9EF").apply {
+            setPadding(0, dp(7), 0, dp(11))
+        })
+        val topic = EditText(this).apply {
+            hint = "Chapter or topic (optional)"
+            setSingleLine(true)
+            setText(studyTopic)
+            setTextColor(hex("#F2F6FF"))
+            setHintTextColor(hex("#8592AD"))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded("#101A2D", 14).apply { setStroke(dp(1), hex("#27436A")) }
+        }
+        panel.addView(topic, LinearLayout.LayoutParams(-1, dp(48)))
+        val subjects = listOf("Physics", "Chemistry", "Mathematics", "Computer Science")
+        val subjectRows = listOf(subjects.take(2), subjects.drop(2))
+        subjectRows.forEach { rowSubjects ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(8), 0, 0)
+            }
+            rowSubjects.forEachIndexed { index, subject ->
+                if (index > 0) row.addView(gap(dp(8)))
+                row.addView(button(subject, if (selectedStudySubject == subject) "#173657" else "#101A2D",
+                    if (selectedStudySubject == subject) "#71DEFF" else "#C7D3E8", 12f) {
+                    studyTopic = topic.text.toString()
+                    selectedStudySubject = subject
+                    showStudy()
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }
+            panel.addView(row)
+        }
+        panel.addView(text("LEARNING TOOLS", 11f, "#69DFFF", true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(18), 0, dp(8))
+        })
+        val tools = listOf(
+            "Chapter notes" to "Create clear chapter-wise notes",
+            "Formula sheet & derivations" to "List key formulas and explain derivations",
+            "Solve a numerical" to "Guide me through a numerical step by step",
+            "Practice questions" to "Create practice questions with answers",
+            "Mock test" to "Create a timed mock test and answer key",
+            "Revision planner" to "Build a practical revision plan",
+            "Review weak topics" to "Help me identify weak topics through a short self-check"
+        )
+        tools.forEach { (title, description) ->
+            panel.addView(action("✦", title, description) {
+                val selectedTopic = topic.text.toString().trim().ifBlank { "ask me which chapter" }
+                studyTopic = topic.text.toString()
+                sendStudyPrompt(selectedStudySubject, selectedTopic, title)
+            }, LinearLayout.LayoutParams(-1, dp(74)).apply { bottomMargin = dp(7) })
+        }
+        panel.addView(text("AI-generated study help needs internet and your Gemini API key. Saved notes and chat history are available offline. RJ does not yet track test scores automatically.", 12f, "#94A6C4").apply {
+            setPadding(dp(2), dp(9), dp(2), 0)
+        })
+        setPageContent(panel)
+    }
+
+    private fun sendStudyPrompt(subject: String, topic: String, task: String) {
+        val prompt = "I am studying Class 11 $subject. Topic: $topic. " +
+            "Please help with: $task. Explain in simple language, ask a clarifying question if the topic is unclear, " +
+            "and do not invent facts or syllabus details."
+        composer.setText(prompt)
+        composer.setSelection(composer.text.length)
+        selectTab(HomeTab.CHAT)
+        sendMessage()
+    }
+
+    private fun showSettings() {
+        val panel = pagePanel()
+        panel.addView(text("SETTINGS & PRIVACY", 11f, "#69DFFF", true).apply { letterSpacing = 0.12f })
+        panel.addView(text("RJ AI · Your Phone. Your Intelligence. Your RJ.", 15f, "#E4ECFB", true).apply {
+            setPadding(0, dp(8), 0, dp(16))
+        })
+        panel.addView(action("◉", "Profile and Gemini API key", "Edit profile or change the encrypted local key") {
+            showSettingsDialog()
+        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+        panel.addView(action("◷", "Conversation history", "${chatSessions.count { it.messages.isNotEmpty() }} chats saved on this device") {
+            showChatHistory()
+        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+        panel.addView(action("♫", "Voice and speech", currentVoiceLabel()) { showVoicePicker() },
+            LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+        panel.addView(action("◇", "Memory privacy", if (memoryEnabled) "Approved notes may be used when relevant" else "Memory context is off") {
+            selectTab(HomeTab.MEMORY)
+        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(14) })
+        panel.addView(text("Google Sign-In is not configured in this project; no Firebase project or OAuth client was supplied. No password is stored by RJ AI.", 12f, "#94A6C4"))
+        panel.addView(text("Offline: saved chats, notes, app/settings shortcuts, and Android timer handoff. Online: Gemini replies, images/documents, web search, and generated study help.", 12f, "#94A6C4").apply {
+            setPadding(0, dp(12), 0, 0)
+        })
+        setPageContent(panel)
+    }
+
+    private fun pagePanel() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(4), dp(10), dp(4), dp(18))
+    }
+
+    private fun setPageContent(content: View) {
+        page.removeAllViews()
+        page.addView(content)
+        scroller.smoothScrollTo(0, 0)
+    }
+
+    private fun updateMemoryPreference(button: android.widget.CompoundButton, enabled: Boolean) {
+        if (!preferences.edit().putBoolean(MEMORY_ENABLED_KEY, enabled).commit()) {
+            button.setOnCheckedChangeListener(null)
+            button.isChecked = memoryEnabled
+            button.setOnCheckedChangeListener { _, retryChecked ->
+                updateMemoryPreference(button, retryChecked)
+            }
+            status.text = "Couldn't save the memory privacy setting."
+            return
+        }
+        memoryEnabled = enabled
+        status.text = if (enabled) "Approved notes may be sent with online AI requests when relevant." else "Memory context is off; saved notes remain on this phone."
     }
 
     private fun showMemory() {
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
+        val panel = pagePanel()
+        panel.addView(text("PERSONAL MEMORY", 11f, "#69DFFF", true).apply { letterSpacing = 0.12f })
+        panel.addView(text("Only details you type here are saved. They stay in local SQLite on this phone.", 13f, "#A9B8D5").apply {
+            setPadding(0, dp(7), 0, dp(8))
+        })
+        val memorySwitch = Switch(this).apply {
+            text = "Use approved memories in AI replies"
+            setTextColor(hex("#E3ECFF"))
+            isChecked = memoryEnabled
         }
-        panel.addView(text("Only save information you approve. It stays on this phone.", 13f, "#A9B8D5"))
+        memorySwitch.setOnCheckedChangeListener { button, checked ->
+            if (!preferences.edit().putBoolean(MEMORY_ENABLED_KEY, checked).commit()) {
+                button.setOnCheckedChangeListener(null)
+                button.isChecked = memoryEnabled
+                button.setOnCheckedChangeListener { _, retryChecked ->
+                    updateMemoryPreference(button, retryChecked)
+                }
+                status.text = "Couldn't save the memory privacy setting."
+            } else {
+                memoryEnabled = checked
+                status.text = if (checked) "Approved notes may be sent with online AI requests when relevant." else "Memory context is off; saved notes remain on this phone."
+            }
+        }
+        panel.addView(memorySwitch, LinearLayout.LayoutParams(-1, dp(54)))
         val input = EditText(this).apply {
-            hint = "Add a preference or study note"
+            hint = "One approved preference or study note per line"
             setTextColor(hex("#F2F6FF"))
             setHintTextColor(hex("#8592AD"))
             setText(personalMemory.readAll().joinToString("\n"))
-            minLines = 3
-            setBackgroundColor(hex("#101A2D"))
+            minLines = 6
+            gravity = Gravity.TOP
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded("#101A2D", 14).apply { setStroke(dp(1), hex("#27436A")) }
         }
-        panel.addView(input)
-        AlertDialog.Builder(this)
-            .setTitle("RJ Personal Memory")
-            .setView(panel)
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("Delete memory") { _, _ ->
-                personalMemory.clear()
-                status.text = "Personal memory deleted from this device."
+        panel.addView(input, LinearLayout.LayoutParams(-1, dp(170)).apply { topMargin = dp(8) })
+        panel.addView(button("Save approved notes", "#152C50", "#74DEFF", 14f) {
+            try {
+                personalMemory.replaceAll(input.text.toString().lines())
+                status.text = "Saved ${personalMemory.readAll().size} notes on this phone."
+            } catch (error: Exception) {
+                status.text = "Couldn't save memory: ${error.message ?: "storage error"}"
             }
-            .setPositiveButton("Save") { _, _ ->
-                val value = input.text.toString().trim()
-                personalMemory.replaceAll(value.lines())
-                status.text = if (value.isBlank()) "Memory is empty." else "Saved locally on this device."
-            }
-            .show()
+        }, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(10) })
+        panel.addView(button("Delete all saved memory", "#301423", "#FF9BB2", 14f) {
+            AlertDialog.Builder(this)
+                .setTitle("Delete all personal memory?")
+                .setMessage("This permanently removes the saved notes from this device.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Delete") { _, _ ->
+                    personalMemory.clear()
+                    input.text.clear()
+                    status.text = "Personal memory deleted from this device."
+                }
+                .show()
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { topMargin = dp(8) })
+        panel.addView(text("Saved chats remain available offline from the history drawer. Turning memory off prevents notes from being added to AI prompts; it does not delete them.", 12f, "#94A6C4").apply {
+            setPadding(0, dp(14), 0, 0)
+        })
+        setPageContent(panel)
     }
 
     private fun showInstalledApps() {
@@ -479,8 +676,19 @@ class RjAiActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Open an application")
             .setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, index ->
-                val launch = packageManager.getLaunchIntentForPackage(apps[index].activityInfo.packageName)
-                if (launch != null) startActivity(launch) else status.text = "Could not open that app."
+                try {
+                    val launch = packageManager.getLaunchIntentForPackage(apps[index].activityInfo.packageName)
+                    if (launch != null) {
+                        startActivity(launch)
+                        status.text = "Opened ${apps[index].loadLabel(packageManager)}."
+                    } else {
+                        status.text = "Could not open that app."
+                    }
+                } catch (_: ActivityNotFoundException) {
+                    status.text = "That app is no longer available."
+                } catch (_: SecurityException) {
+                    status.text = "Android did not allow opening that app."
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -608,8 +816,11 @@ class RjAiActivity : Activity() {
     }
 
     private fun startNewChat() {
+        currentTab = HomeTab.HOME
+        updateBottomNavigation()
         activeChatId = null
         chatHistory = mutableListOf()
+        showChatPage()
         messages.removeAllViews()
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
@@ -622,6 +833,9 @@ class RjAiActivity : Activity() {
 
     private fun openChat(id: String) {
         val session = chatSessions.firstOrNull { it.id == id } ?: return
+        currentTab = HomeTab.CHAT
+        updateBottomNavigation()
+        showChatPage()
         activeChatId = session.id
         chatHistory = session.messages
         composer.text.clear()
@@ -714,7 +928,7 @@ class RjAiActivity : Activity() {
         return card
     }
 
-    private fun showSettings() {
+    private fun showSettingsDialog() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(8), dp(22), dp(4))
@@ -1064,7 +1278,7 @@ class RjAiActivity : Activity() {
             waitingForCommand = false
             waitingForResponse = false
             waitingForSpeech = false
-            handsFreeButton.text = "◉  Hey RJ"
+            handsFreeButton.text = "◉  Hello RJ"
             handsFreeButton.background = rounded("#112442", 20)
             handsFreeButton.setTextColor(hex("#69DFFF"))
             if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
@@ -1077,7 +1291,7 @@ class RjAiActivity : Activity() {
         }
         if (!hasAudioPermission()) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
-            status.text = "Allow microphone access to use Hey RJ"
+            status.text = "Allow microphone access to use Hello RJ"
             return
         }
         handsFreeEnabled = true
@@ -1085,14 +1299,25 @@ class RjAiActivity : Activity() {
         handsFreeButton.text = "● Listening"
         handsFreeButton.background = rounded("#123F5A", 20)
         handsFreeButton.setTextColor(hex("#6BE8FF"))
-        status.text = "Say “Hey RJ” to wake me. Listening only while this app is open."
+        status.text = "Say “Hello RJ” to wake me. Listening only while this app is open."
         if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.LISTENING)
         beginListening()
     }
 
     private fun quickVoice() {
         if (handsFreeEnabled) {
-            status.text = "Say “Hey RJ” followed by your question"
+            if (waitingForSpeech) {
+                waitingForSpeech = false
+                tts?.stop()
+                handler.removeCallbacks(restartListening)
+                status.text = "Speech interrupted. Returning to listening..."
+            } else {
+                status.text = if (waitingForResponse) {
+                    "RJ is waiting for its answer; tap again after speech starts to interrupt."
+                } else {
+                    "Say “Hello RJ” followed by your question."
+                }
+            }
             return
         }
         if (!hasAudioPermission()) {
@@ -1122,7 +1347,7 @@ class RjAiActivity : Activity() {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
                     setRecognitionListener(object : RecognitionListener {
                         override fun onReadyForSpeech(params: Bundle?) {
-                            if (handsFreeEnabled) status.text = if (waitingForCommand) "I'm listening for your question..." else "Listening for “Hey RJ”..."
+                            if (handsFreeEnabled) status.text = if (waitingForCommand) "I'm listening for your question..." else "Listening for “Hello RJ”..."
                         }
                         override fun onBeginningOfSpeech() { }
                         override fun onRmsChanged(rmsdB: Float) {
@@ -1176,7 +1401,7 @@ class RjAiActivity : Activity() {
                 composer.setText(heard)
                 sendMessage(fromHandsFree = true)
             } else {
-                speakHandsFree("Sorry, I didn't catch that. Say Hey RJ to try again.")
+                speakHandsFree("Sorry, I didn't catch that. Say Hello RJ to try again.")
             }
             return
         }
@@ -1192,14 +1417,14 @@ class RjAiActivity : Activity() {
             }
         } else {
             if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
-            status.text = "Listening for “Hey RJ”..."
+            status.text = "Listening for “Hello RJ”..."
             scheduleListening(250L)
         }
     }
 
     private fun containsWakePhrase(value: String): Boolean {
         val normalized = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
-        return Regex("\\bhey\\s+(?:r\\s*j|rj|are\\s+jay)\\b").containsMatchIn(normalized)
+        return Regex("\\b(?:hey|hello)\\s+(?:r\\s*j|rj|are\\s+jay)\\b").containsMatchIn(normalized)
     }
 
     private fun speakHandsFree(message: String) {
@@ -1245,7 +1470,7 @@ class RjAiActivity : Activity() {
     }
 
     private fun updateHandsFreeButton(enabled: Boolean) {
-        handsFreeButton.text = if (enabled) "● Listening" else "◉  Hey RJ"
+        handsFreeButton.text = if (enabled) "● Listening" else "◉  Hello RJ"
         handsFreeButton.background = rounded(if (enabled) "#123F5A" else "#112442", 20)
         handsFreeButton.setTextColor(hex(if (enabled) "#6BE8FF" else "#69DFFF"))
         if (::coreOrb.isInitialized) coreOrb.setState(if (enabled) AiCoreView.State.LISTENING else AiCoreView.State.IDLE)
@@ -1398,17 +1623,21 @@ class RjAiActivity : Activity() {
             status.text = "Add your Google Gemini API key in Settings to get AI answers"
             waitingForResponse = false
             stopRecognizer()
-            showSettings()
+            showSettingsDialog()
             return
         }
         val speakAnswer = handsFreeEnabled || fromHandsFree
         if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.THINKING)
         waitingForResponse = speakAnswer
         if (speakAnswer) stopRecognizer()
+        currentTab = HomeTab.CHAT
+        updateBottomNavigation()
+        showChatPage()
         selectChats()
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         val previousMessages = chatHistory.takeLast(12).toList()
+        val includeMemoryContext = memoryEnabled
         val mimeType = documentMimeType.orEmpty()
         val messageText = prompt.ifBlank {
             if (attachedDocument != null) "Please analyze ${documentName ?: "this document"}."
@@ -1430,7 +1659,7 @@ class RjAiActivity : Activity() {
                     readDocumentText(attachedDocument, MAX_TEXT_DOCUMENT_BYTES)
                 } else null
                 val query = prompt.ifBlank { messageText }
-                val relevantMemories = personalMemory.searchRelevant(query)
+                val relevantMemories = if (includeMemoryContext) personalMemory.searchRelevant(query) else emptyList()
                 val answer = askGemini(
                     apiKey,
                     query,
@@ -1452,7 +1681,7 @@ class RjAiActivity : Activity() {
                     } else {
                         waitingForResponse = false
                         coreOrb.setState(AiCoreView.State.IDLE)
-                        status.text = if (handsFreeEnabled) "Say “Hey RJ” when you need me." else ""
+                        status.text = if (handsFreeEnabled) "Say “Hello RJ” when you need me." else ""
                     }
                 }
             } catch (error: Exception) {
@@ -1483,7 +1712,18 @@ class RjAiActivity : Activity() {
             val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             val item = apps.firstOrNull { it.loadLabel(packageManager).toString().contains(requested, true) }
             val launch = item?.let { packageManager.getLaunchIntentForPackage(it.activityInfo.packageName) }
-            if (launch == null) status.text = "Couldn't find an installed app named $requested" else startActivity(launch)
+            if (launch == null) {
+                status.text = "Couldn't find an installed app named $requested"
+            } else {
+                try {
+                    startActivity(launch)
+                    status.text = "Opened $requested."
+                } catch (_: ActivityNotFoundException) {
+                    status.text = "That app is no longer available."
+                } catch (_: SecurityException) {
+                    status.text = "Android did not allow opening that app."
+                }
+            }
             return true
         }
         val sms = Regex("(?i)^send sms to\\s+(\\+?[0-9][0-9 -]{5,})\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).matchEntire(prompt)
@@ -1495,17 +1735,37 @@ class RjAiActivity : Activity() {
     }
 
     private fun confirmAndExecutePlan(plan: ActionPlan) {
+        val sensitiveActions = plan.actions.any {
+            it.type == PlannedAction.Type.PREPARE_SMS ||
+                it.type == PlannedAction.Type.PREPARE_WHATSAPP ||
+                it.type == PlannedAction.Type.DIAL_PHONE
+        }
         AlertDialog.Builder(this)
             .setTitle("RJ action plan")
-            .setMessage("${plan.summary()}\n\nRJ will open the selected apps and Android activities. Please confirm the results in each app.")
-            .setNegativeButton("Cancel") { _, _ -> status.text = "Action plan cancelled." }
-            .setPositiveButton("Confirm and run") { _, _ -> executePlan(plan) }
+            .setMessage(
+                "${plan.summary()}\n\n" +
+                    if (sensitiveActions) {
+                        "Confirm to open the message composer or phone dialer. RJ will not send messages or place calls."
+                    } else {
+                        "Confirm to open these apps or Android activities. RJ cannot verify what happens inside another app."
+                    }
+            )
+            .setNegativeButton("Cancel") { _, _ ->
+                actionStatus?.text = "Action plan cancelled. Nothing was launched."
+                status.text = "Action plan cancelled."
+            }
+            .setPositiveButton("Confirm and run") { _, _ ->
+                executePlan(plan)
+            }
             .show()
     }
 
     private fun executePlan(plan: ActionPlan) {
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.EXECUTING)
+        actionStatus?.text = "Executing supported steps..."
         val results = mutableListOf<String>()
         plan.actions.forEach { action ->
+            actionStatus?.text = "Executing: ${action.type.name.lowercase(Locale.ROOT).replace('_', ' ')}"
             val result = try {
                 when (action.type) {
                     PlannedAction.Type.OPEN_APP -> {
@@ -1532,6 +1792,10 @@ class RjAiActivity : Activity() {
                         startActivity(searchIntent)
                         "Opened web results for ${action.value}"
                     }
+                    PlannedAction.Type.OPEN_SETTINGS -> {
+                        startActivity(Intent(android.provider.Settings.ACTION_SETTINGS))
+                        "Opened Android Settings"
+                    }
                     PlannedAction.Type.SET_TIMER -> {
                         val timerIntent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
                             .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, action.value.toInt() * 60)
@@ -1539,6 +1803,48 @@ class RjAiActivity : Activity() {
                             .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
                         startActivity(timerIntent)
                         "Opened timer for ${action.value} minutes"
+                    }
+                    PlannedAction.Type.SET_REMINDER -> {
+                        val minutes = action.value.substringBefore('\n').toInt()
+                        val reminderText = action.value.substringAfter('\n')
+                        val reminderIntent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, minutes * 60)
+                            .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, reminderText)
+                            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                        startActivity(reminderIntent)
+                        "Opened Clock reminder handoff for “$reminderText”; confirm it in Clock"
+                    }
+                    PlannedAction.Type.PREPARE_SMS -> {
+                        val number = action.value.substringBefore('\n')
+                        val body = action.value.substringAfter('\n', "")
+                        val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null))
+                            .putExtra("sms_body", body)
+                        startActivity(intent)
+                        "Opened SMS draft; review and tap Send yourself"
+                    }
+                    PlannedAction.Type.PREPARE_WHATSAPP -> {
+                        val number = action.value.substringBefore('\n').filter(Char::isDigit)
+                        val message = action.value.substringAfter('\n', "")
+                        val waIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://wa.me/$number?text=${Uri.encode(message)}")
+                        )
+                        val target = packageManager.queryIntentActivities(waIntent, PackageManager.MATCH_DEFAULT_ONLY)
+                            .firstOrNull {
+                                it.activityInfo.packageName == "com.whatsapp" ||
+                                    it.activityInfo.packageName == "com.whatsapp.w4b"
+                            }?.activityInfo?.packageName
+                        if (target == null) {
+                            "WhatsApp is unavailable; draft not opened"
+                        } else {
+                            waIntent.setPackage(target)
+                            startActivity(waIntent)
+                            "Opened WhatsApp draft; review and tap Send yourself"
+                        }
+                    }
+                    PlannedAction.Type.DIAL_PHONE -> {
+                        startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", action.value, null)))
+                        "Opened dialer; no call was placed"
                     }
                 }
             } catch (_: ActivityNotFoundException) {
@@ -1548,6 +1854,8 @@ class RjAiActivity : Activity() {
             }
             results.add(result)
         }
+        if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.IDLE)
+        actionStatus?.text = results.joinToString("\n")
         status.text = results.joinToString(" · ")
     }
 
@@ -1971,6 +2279,7 @@ class RjAiActivity : Activity() {
     companion object {
         private const val PREFERENCES_NAME = "rj_ai_preferences"
         private const val PROFILE_NAME_KEY = "profile_name"
+        private const val MEMORY_ENABLED_KEY = "memory_enabled"
         private const val API_KEY_IV = "api_key_iv"
         private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
         private const val CHAT_HISTORY_KEY = "chat_history"
@@ -1988,7 +2297,7 @@ class RjAiActivity : Activity() {
         private const val MAX_TEXT_DOCUMENT_CHARS = 100_000
     }
 
-    private enum class HomeTab { HOME, CHAT, ACTIONS, MEMORY, PROFILE }
+    private enum class HomeTab { HOME, CHAT, ACTIONS, STUDY, MEMORY, SETTINGS }
 
     private data class ChatEntry(
         val text: String,

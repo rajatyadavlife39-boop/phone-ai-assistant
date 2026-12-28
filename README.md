@@ -1,38 +1,50 @@
-# RJ AI
+# RJ AI 2.0
 
-RJ AI is a personal Android assistant powered by Google Gemini. It includes a chat-first home screen, a sidebar for previous conversations titled from their first message, photo questions, voice input, spoken answers, app launching by typed command, SMS drafts, and an opt-in hands-free **Hey RJ** listening mode.
+**Your Phone. Your Intelligence. Your RJ.**
 
-The current command-center update adds a dark neon home, a lightweight Canvas holographic core with idle/listening/thinking/speaking/error states, five working navigation destinations, SQLite-backed user-approved notes, and Android-intent actions for installed apps, web search, camera, maps, settings, and timers. Recent conversation context and notes matched to the current question are included in Gemini requests.
+RJ AI is an Android assistant built on the existing Kotlin project. Version 2.0 keeps the v1.4 chat, Gemini requests, encrypted on-device API-key storage, speech input and output, image and PDF/TXT questions, saved conversations, SQLite memory, and supported Android intents.
 
-## Install on your Android phone
+## What is implemented
 
-1. Open the repository's **Actions** tab and select the latest successful **Build Android APK** run.
-2. Download the versioned `RJ-AI-vX.Y-APK` artifact and extract it to get `RJ-AI-vX.Y.apk`.
-3. Open the APK on your phone and allow installation from your download app if Android asks.
-4. Open **RJ AI**, tap the gear icon, and enter a Google Gemini API key. It is encrypted on the device and stays saved until you change or remove it in Settings.
+- Six destinations: **Home, Chat, Actions, Study, Memory, Settings**.
+- Dark animated command-center background and a lightweight Canvas orb with idle, listening, thinking, speaking, executing, and error states. The microphone recognizer provides a real listening amplitude signal; speaking uses a state animation and is not synchronized to measured TTS audio amplitude.
+- Foreground-only hands-free mode recognizes **“Hello RJ”** and **“Hey RJ”** while the app is active. Tapping the microphone during RJ's hands-free speech interrupts it. Android stops listening when the app is in the background.
+- Action plans for launching installed apps, opening Android Settings or browser search, setting a Clock timer, preparing SMS/WhatsApp drafts, and opening the phone dialer. Plans require confirmation. RJ does not send messages or place calls, and cannot confirm work performed inside another app. WhatsApp must be installed and able to handle the draft link.
+- Class 11 Physics, Chemistry, Mathematics, and Computer Science study prompts for notes, formulas/derivations, worked numericals, practice questions, mock tests, revision plans, and self-checks. Generated help requires internet and a configured Gemini API key.
+- User-edited local memory with an on/off switch for including relevant saved notes in online AI requests. Turning memory off retains the notes on-device but excludes them from prompts.
+- PDF files up to 6 MB and TXT files up to 1 MB can be sent to Gemini. PDF understanding uses Gemini inline document support; it is not local PDF text extraction. Unsupported, empty, and oversized files report errors.
+- Offline: saved chat history, saved memory notes, app and Settings shortcuts, and supported Android Clock handoffs. Gemini answers, web search, vision, document analysis, and generated study help need internet.
 
-This debug APK is intended for personal testing, not Play Store distribution.
+## Set up and build
 
-## Use it
+1. Install Android Studio with JDK 17 and Android SDK 35.
+2. Open this repository as a Gradle project and let Gradle sync.
+3. In Android Studio, build the debug APK, or run `gradle --no-daemon :app:assembleDebug` from the project root (the CI workflow uses Gradle 8.9). The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
+4. On a phone, install the debug APK. The application ID is unchanged (`com.example.phoneai`), so it can update the existing v1.x installation when Android accepts the signing key.
+5. In **Settings → Profile and Gemini API key**, enter a Gemini API key to use online AI.
 
-- Ask Gemini questions by typing, tapping the microphone, or attaching a photo, PDF, or plain-text file. Use the `+` button to select an attachment type. PDFs up to 6 MB are sent as Gemini inline document data; text files are limited to 1 MB. Unsupported, empty, or oversized files show an error instead of being silently ignored.
-- Tap **New chat** to start a conversation. Tap the menu button to open previous chats; each conversation is saved on-device and titled from its first message.
-- Open **Settings** with the gear button in the header.
-- Tap **Hey RJ** and allow microphone access to enable hands-free voice conversation while the app stays open. Say **“Hey RJ”** followed by your question, or say the wake phrase, wait for RJ AI's spoken “Yes? I'm listening,” then ask. RJ AI speaks its answer and listens again for the next wake phrase. Tap **Listening** to turn this mode off. Android stops listening in the background; wake-word listening depends on Android's speech recognition service and is not Google's system-level always-on hotword.
-- In **Settings → Voice**, choose and preview a free text-to-speech voice already available on your phone. Use **Get more voice packs** to open Android's voice-data installer; availability and downloads depend on your phone's installed TTS engine. Your selection is remembered on the device.
-- RJ AI reapplies the saved voice before each spoken reply and shows an error if the phone's TTS engine cannot activate it. The chat background has a subtle, continuously moving color animation.
-- Type `open app: YouTube` to launch a matching installed app.
-- Confirm a detected multi-action plan before RJ launches its supported steps (open an installed app, open web search results, and/or open an Android timer). RJ reports what it launched; it cannot verify what happened inside another app.
-- Type `send sms to +15551234567: Hello` to open an SMS draft. Review it in your messaging app and tap **Send** yourself.
-- Open **Settings** to set your profile name, update or remove the saved API key, view your saved conversation, or clear chat history. Chat history stays on this device.
-- Chat messages use short fade/slide animations, and mathematical notation such as `\Delta` and subscripts is rendered as readable symbols.
+The GitHub Actions workflow builds and publishes `RJ-AI-v2.0.apk` as the `RJ-AI-v2.0-APK` artifact. Debug signing is for personal testing, not Play Store distribution.
 
-The app does not silently send SMS or control other apps. When a Gemini request fails, RJ AI displays the HTTP status and Google's API error detail to help diagnose an invalid key, disabled API access, quota, or connectivity issue.
+## Action command examples
 
-## Current integration limits
+- `Open YouTube and search Class 11 thermodynamics, then set a 45-minute timer`
+- `Send SMS to +15551234567: I will call you later`
+- `WhatsApp to +15551234567: Hello`
+- `Call +15551234567`
+- `Remind me in 20 minutes to take a break`
 
-This existing repository is Kotlin-based, so the new Android implementation follows its Kotlin project structure rather than converting the app to Java. Gemini requests still use the API key entered by the user and stored encrypted on-device; a deployed secure backend and Firebase project credentials were not provided. Google sign-in, persistent background wake-word service, multi-page PDF parsing, and full autonomous action planning are not included. PDF understanding uses Gemini's inline document support and is bounded to 6 MB; TXT files are added to the prompt with a 1 MB input limit. Memory retrieval is local keyword matching over user-approved SQLite notes, not semantic search.
+Message and call plans require confirmation. SMS opens the system message composer; WhatsApp opens a prefilled WhatsApp link when WhatsApp is installed; calls open the dialer. The user must review and complete these actions in Android or the other app. Timer reminders are handed to the installed Clock app and must be confirmed there. Unsupported or incomplete sensitive commands are not executed as partial plans.
 
-## Build
+## Security, privacy, and known limits
 
-Pushing to `main` or manually starting **Build Android APK** in Actions creates a versioned debug APK artifact available for 30 days. Increase both `versionCode` and the final digit of `versionName` in `app/build.gradle.kts` for each app update (for example, `1.1` → `1.2`); the workflow names the download from that version automatically. The app connects directly to Google's Gemini API over HTTPS. Do not distribute this version to others: a public app should use a secure backend proxy rather than putting user API keys in a client app.
+- The API key remains encrypted with Android Keystore on this phone, but the app currently sends Gemini requests directly from the client. A client-side key is not equivalent to a secure backend; do not distribute this build publicly.
+- Google Sign-In is not configured. This repository has no Firebase project configuration or OAuth client ID, so no sign-in button or fake login flow was added.
+- Background wake-word listening is not implemented. Hands-free listening is visible and only active while RJ AI is in the foreground.
+- Action parsing handles a defined set of English/Hinglish commands; it is not a general autonomous planner. RJ only reports that it handed an action to Android or opened an app, not that the external task completed.
+- Study test scores and weak topics are not tracked automatically. Saved progress can be recorded manually in Memory.
+- There is no dedicated RJ notification/alarm scheduler; reminders use the Android Clock app where supported.
+- No physical Vivo Y20G test was available. CI verifies that the Android debug APK compiles and packages; device-specific installation, recognition quality, and OEM battery behavior must be checked on the target phone.
+
+## Release version
+
+The Android version is `2.0` (`versionCode` 6). For later releases, increment `versionCode` and update `versionName`; the Actions workflow uses the version name for the APK filename and artifact.

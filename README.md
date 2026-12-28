@@ -5,7 +5,7 @@ RJ AI is a personal Android assistant powered by Google Gemini. It includes a ch
 ## Install on your Android phone
 
 1. Open the repository's **Actions** tab and select the latest successful **Build Android APK** run.
-2. Download `Phone-AI-debug-APK` and extract the ZIP to get `app-debug.apk`.
+2. Download the versioned `RJ-AI-vX.Y-APK` artifact and extract it to get `RJ-AI-vX.Y.apk`.
 3. Open the APK on your phone and allow installation from your download app if Android asks.
 4. Open **RJ AI**, tap the gear icon, and enter a Google Gemini API key. It is encrypted on the device and stays saved until you change or remove it in Settings.
 
@@ -28,4 +28,4 @@ The app does not silently send SMS or control other apps. When a Gemini request 
 
 ## Build
 
-Pushing to `main` or manually starting **Build Android APK** in Actions creates a debug APK artifact available for 30 days. The app connects directly to Google's Gemini API over HTTPS. Do not distribute this version to others: a public app should use a secure backend proxy rather than putting user API keys in a client app.
+Pushing to `main` or manually starting **Build Android APK** in Actions creates a versioned debug APK artifact available for 30 days. Increase both `versionCode` and the final digit of `versionName` in `app/build.gradle.kts` for each app update (for example, `1.1` → `1.2`); the workflow names the download from that version automatically. The app connects directly to Google's Gemini API over HTTPS. Do not distribute this version to others: a public app should use a secure backend proxy rather than putting user API keys in a client app.

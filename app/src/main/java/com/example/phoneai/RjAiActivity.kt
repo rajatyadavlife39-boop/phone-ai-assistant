@@ -1966,7 +1966,7 @@ class RjAiActivity : ComponentActivity() {
         if (::coreOrb.isInitialized) coreOrb.setState(if (enabled) AiCoreView.State.LISTENING else AiCoreView.State.IDLE)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             if (visible) {

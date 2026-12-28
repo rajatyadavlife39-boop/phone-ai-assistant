@@ -19,6 +19,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -61,11 +62,16 @@ class RjAiActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var handsFreeEnabled = false
     private var waitingForCommand = false
+    private var waitingForResponse = false
+    private var waitingForSpeech = false
+    private var ttsReady = false
     private var visible = false
     private var tts: TextToSpeech? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
-    private val restartListening = Runnable { if (handsFreeEnabled && visible) beginListening() }
+    private val restartListening = Runnable {
+        if (handsFreeEnabled && visible && !waitingForResponse && !waitingForSpeech) beginListening()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +80,16 @@ class RjAiActivity : Activity() {
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         tts = TextToSpeech(this) { result ->
-            if (result == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
+            if (result == TextToSpeech.SUCCESS) {
+                ttsReady = (tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) = resumeAfterSpeech()
+                    @Deprecated("Required by platform API")
+                    override fun onError(utteranceId: String?) = resumeAfterSpeech()
+                    override fun onError(utteranceId: String?, errorCode: Int) = resumeAfterSpeech()
+                })
+            }
         }
         profileName = preferences.getString(PROFILE_NAME_KEY, "Friend") ?: "Friend"
         try {
@@ -354,6 +369,7 @@ class RjAiActivity : Activity() {
                     apiKey = if (newKey.isNotBlank()) newKey else apiKey
                     status.text = if (apiKey.isBlank()) "Add a Gemini API key in Settings to get AI answers" else "Settings saved on this device"
                     dialog.dismiss()
+                    if (handsFreeEnabled) scheduleListening(350L)
                 } catch (error: Exception) {
                     status.text = "Couldn't save settings: ${error.message ?: "storage error"}"
                 }
@@ -493,6 +509,9 @@ class RjAiActivity : Activity() {
             handsFreeEnabled = false
             waitingForCommand = false
             stopRecognizer()
+            waitingForCommand = false
+            waitingForResponse = false
+            waitingForSpeech = false
             handsFreeButton.text = "◉  Hey RJ"
             handsFreeButton.background = rounded("#E9ECFF", 20)
             handsFreeButton.setTextColor(hex("#4E5BC8"))
@@ -541,7 +560,7 @@ class RjAiActivity : Activity() {
     private fun hasAudioPermission() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun beginListening() {
-        if (!handsFreeEnabled || !visible || !hasAudioPermission()) return
+        if (!handsFreeEnabled || !visible || !hasAudioPermission() || waitingForResponse || waitingForSpeech) return
         try {
             if (recognizer == null) {
                 recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
@@ -565,7 +584,8 @@ class RjAiActivity : Activity() {
                         }
                         override fun onResults(results: Bundle?) {
                             if (!handsFreeEnabled) return
-                            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            val heardOptions = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                            val heard = heardOptions.firstOrNull { containsWakePhrase(it) } ?: heardOptions.firstOrNull().orEmpty()
                             handleHandsFreeResult(heard)
                         }
                         override fun onPartialResults(partialResults: Bundle?) { }
@@ -595,26 +615,50 @@ class RjAiActivity : Activity() {
             waitingForCommand = false
             if (heard.isNotBlank()) {
                 composer.setText(heard)
-                sendMessage()
-            } else status.text = "I didn't catch that. Say “Hey RJ” again."
-            scheduleListening(700L)
+                sendMessage(fromHandsFree = true)
+            } else {
+                speakHandsFree("Sorry, I didn't catch that. Say Hey RJ to try again.")
+            }
             return
         }
-        val wake = Regex("\\bhey\\s+rj\\b", RegexOption.IGNORE_CASE).find(normalized)
+        val wake = Regex("\\bhey\\s+(?:r\\s*j|rj|are\\s+jay)\\b", RegexOption.IGNORE_CASE).find(normalized)
         if (wake != null) {
             val request = normalized.substring(wake.range.last + 1).trim()
             if (request.isNotBlank()) {
                 composer.setText(request)
-                sendMessage()
-                status.text = "I heard you. Say “Hey RJ” for another question."
+                sendMessage(fromHandsFree = true)
             } else {
                 waitingForCommand = true
-                status.text = "Yes? I'm listening for your question..."
+                speakHandsFree("Yes? I'm listening.")
             }
         } else {
             status.text = "Listening for “Hey RJ”..."
+            scheduleListening(250L)
         }
-        scheduleListening(500L)
+    }
+
+    private fun containsWakePhrase(value: String): Boolean {
+        val normalized = value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        return Regex("\\bhey\\s+(?:r\\s*j|rj|are\\s+jay)\\b").containsMatchIn(normalized)
+    }
+
+    private fun speakHandsFree(message: String) {
+        waitingForResponse = false
+        if (!handsFreeEnabled || !visible) return
+        waitingForSpeech = true
+        handler.removeCallbacks(restartListening)
+        stopRecognizer()
+        if (!ttsReady || tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "rj-ai-hands-free") != TextToSpeech.SUCCESS) {
+            waitingForSpeech = false
+            scheduleListening(500L)
+        }
+    }
+
+    private fun resumeAfterSpeech() {
+        handler.post {
+            waitingForSpeech = false
+            if (handsFreeEnabled && visible) scheduleListening(350L)
+        }
     }
 
     private fun scheduleListening(delay: Long) {
@@ -722,7 +766,7 @@ class RjAiActivity : Activity() {
         try { startActivity(intent) } catch (_: ActivityNotFoundException) { status.text = "No SMS app is available" }
     }
 
-    private fun sendMessage() {
+    private fun sendMessage(fromHandsFree: Boolean = false) {
         val prompt = composer.text.toString().trim()
         val attached = imageUri
         if (prompt.isBlank() && attached == null) {
@@ -735,9 +779,14 @@ class RjAiActivity : Activity() {
         }
         if (apiKey.isBlank()) {
             status.text = "Add your Google Gemini API key in Settings to get AI answers"
+            waitingForResponse = false
+            stopRecognizer()
             showSettings()
             return
         }
+        val speakAnswer = handsFreeEnabled || fromHandsFree
+        waitingForResponse = speakAnswer
+        if (speakAnswer) stopRecognizer()
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
@@ -751,11 +800,24 @@ class RjAiActivity : Activity() {
                 val answer = askGemini(apiKey, prompt, bytes)
                 runOnUiThread {
                     addMessage(answer, false)
-                    status.text = if (handsFreeEnabled) "Done. Say “Hey RJ” when you need me again." else ""
+                    if (speakAnswer && handsFreeEnabled) {
+                        waitingForResponse = false
+                        status.text = "RJ AI is replying..."
+                        speakHandsFree(answer)
+                    } else {
+                        waitingForResponse = false
+                        status.text = if (handsFreeEnabled) "Say “Hey RJ” when you need me." else ""
+                    }
                 }
             } catch (error: Exception) {
                 runOnUiThread {
-                    status.text = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
+                    val message = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
+                    status.text = message
+                    if (speakAnswer && handsFreeEnabled) {
+                        waitingForResponse = false
+                        speakHandsFree("Sorry, I couldn't get an answer. Please check the app.")
+                    }
+                    else waitingForResponse = false
                 }
             }
         }
@@ -902,6 +964,8 @@ class RjAiActivity : Activity() {
 
     override fun onDestroy() {
         handsFreeEnabled = false
+        waitingForResponse = false
+        waitingForSpeech = false
         stopRecognizer()
         handler.removeCallbacksAndMessages(null)
         worker.shutdownNow()

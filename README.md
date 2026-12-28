@@ -14,7 +14,7 @@ This debug APK is intended for personal testing, not Play Store distribution.
 ## Use it
 
 - Ask Gemini questions by typing, tapping the microphone, or attaching a photo.
-- Tap **Hey RJ** and allow microphone access to enable hands-free listening while the app stays open. Say **“Hey RJ”** followed by your question; or say the wake phrase, wait for the listening prompt, then ask. Tap **Listening** to turn this mode off. Android stops listening when the app is in the background.
+- Tap **Hey RJ** and allow microphone access to enable hands-free voice conversation while the app stays open. Say **“Hey RJ”** followed by your question, or say the wake phrase, wait for RJ AI's spoken “Yes? I'm listening,” then ask. RJ AI speaks its answer and listens again for the next wake phrase. Tap **Listening** to turn this mode off. Android stops listening in the background; wake-word listening depends on Android's speech recognition service and is not Google's system-level always-on hotword.
 - Tap **Open an app** to choose an installed app, or type `open app: YouTube`.
 - Tap **Write a message** to prepare an SMS. Review the recipient and message in your messaging app, then tap **Send** yourself.
 - Open **Settings** to set your profile name, update or remove the saved API key, view your saved conversation, or clear chat history. Chat history stays on this device.

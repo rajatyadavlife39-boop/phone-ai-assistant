@@ -78,6 +78,9 @@ class RjAiActivity : Activity() {
     private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
     private val personalMemory by lazy { PersonalMemoryDatabase(this) }
     private var imageUri: Uri? = null
+    private var documentUri: Uri? = null
+    private var documentName: String? = null
+    private var documentMimeType: String? = null
     private var recognizer: SpeechRecognizer? = null
     private var handsFreeEnabled = false
     private var waitingForCommand = false
@@ -611,7 +614,7 @@ class RjAiActivity : Activity() {
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
         status.text = ""
-        imageUri = null
+        clearAttachment()
         photoStatus.visibility = View.GONE
         composer.text.clear()
         scroller.smoothScrollTo(0, 0)
@@ -622,8 +625,7 @@ class RjAiActivity : Activity() {
         activeChatId = session.id
         chatHistory = session.messages
         composer.text.clear()
-        imageUri = null
-        photoStatus.visibility = View.GONE
+        clearAttachment()
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         messages.removeAllViews()
@@ -646,7 +648,15 @@ class RjAiActivity : Activity() {
             background = rounded("#111A2C", 22).apply { setStroke(dp(1), hex("#314B76")) }
             setPadding(dp(6), dp(5), dp(6), dp(5))
         }
-        row.addView(button("+", "#14294A", "#72DFFF", 22f) { pickImage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
+        row.addView(button("+", "#14294A", "#72DFFF", 22f) {
+            AlertDialog.Builder(this)
+                .setTitle("Add to RJ")
+                .setItems(arrayOf("Photo or image", "PDF or text document")) { _, choice ->
+                    if (choice == 0) pickImage() else pickDocument()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }, LinearLayout.LayoutParams(dp(41), dp(41)))
         composer = EditText(this).apply {
             hint = "Message RJ AI..."
             textSize = 15f
@@ -1268,8 +1278,41 @@ class RjAiActivity : Activity() {
         } else if (requestCode == REQUEST_IMAGE && resultCode == RESULT_OK) {
             if (::coreOrb.isInitialized) coreOrb.setState(AiCoreView.State.THINKING)
             imageUri = data?.data
-            photoStatus.text = "▧  Photo attached  ·  tap + to change"
+            documentUri = null
+            documentName = null
+            documentMimeType = null
+            photoStatus.text = "▧  Photo attached  ·  sent to Gemini with your message"
             photoStatus.visibility = if (imageUri == null) View.GONE else View.VISIBLE
+        } else if (requestCode == REQUEST_DOCUMENT && resultCode == RESULT_OK) {
+            val result = data ?: return
+            val uri = result.data ?: return
+            val name = queryDisplayName(uri)
+            val mimeType = contentResolver.getType(uri).orEmpty().lowercase(Locale.ROOT).let { type ->
+                when {
+                    type == "application/pdf" || name?.endsWith(".pdf", true) == true -> "application/pdf"
+                    type == "text/plain" || name?.endsWith(".txt", true) == true -> "text/plain"
+                    else -> type
+                }
+            }
+            if (mimeType != "application/pdf" && mimeType != "text/plain") {
+                status.text = "Choose a PDF or plain-text (.txt) document."
+                return
+            }
+            try {
+                val flags = result.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                if (flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) {
+                    contentResolver.takePersistableUriPermission(uri, flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            } catch (_: SecurityException) {
+                status.text = "Could not keep access to that document. Please select it again."
+                return
+            }
+            imageUri = null
+            documentUri = uri
+            documentName = name
+            documentMimeType = mimeType
+            photoStatus.text = "▤  ${documentName ?: "Document"} · sent to Gemini with your message"
+            photoStatus.visibility = View.VISIBLE
         }
     }
 
@@ -1279,6 +1322,34 @@ class RjAiActivity : Activity() {
             type = "image/*"
         }
         startActivityForResult(intent, REQUEST_IMAGE)
+    }
+
+    private fun pickDocument() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "text/plain"))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_DOCUMENT)
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No document picker is available on this phone."
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? =
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+
+    private fun clearAttachment() {
+        imageUri = null
+        documentUri = null
+        documentName = null
+        documentMimeType = null
+        if (::photoStatus.isInitialized) photoStatus.visibility = View.GONE
     }
 
     private fun composeSms() {
@@ -1312,12 +1383,13 @@ class RjAiActivity : Activity() {
 
     private fun sendMessage(fromHandsFree: Boolean = false) {
         val prompt = composer.text.toString().trim()
-        val attached = imageUri
-        if (prompt.isBlank() && attached == null) {
+        val attachedImage = imageUri
+        val attachedDocument = documentUri
+        if (prompt.isBlank() && attachedImage == null && attachedDocument == null) {
             status.text = "Type a question or attach a photo first"
             return
         }
-        if (attached == null && handleLocalCommand(prompt)) {
+        if (attachedImage == null && attachedDocument == null && handleLocalCommand(prompt)) {
             composer.text.clear()
             return
         }
@@ -1337,17 +1409,38 @@ class RjAiActivity : Activity() {
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         val previousMessages = chatHistory.takeLast(12).toList()
-        addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
+        val mimeType = documentMimeType.orEmpty()
+        val messageText = prompt.ifBlank {
+            if (attachedDocument != null) "Please analyze ${documentName ?: "this document"}."
+            else "What is in this photo?"
+        }
+        addMessage(messageText, true, attachedImage != null)
         val responseChatId = activeChatId ?: return
         composer.text.clear()
-        imageUri = null
-        photoStatus.visibility = View.GONE
+        clearAttachment()
         status.text = "RJ AI is thinking..."
         startAnswerAnimation()
         worker.execute {
             try {
-                val bytes = attached?.let { loadPhoto(it) }
-                val answer = askGemini(apiKey, prompt, bytes, previousMessages)
+                val imageBytes = attachedImage?.let { loadPhoto(it) }
+                val documentBytes = if (attachedDocument != null && mimeType == "application/pdf") {
+                    readDocumentBytes(attachedDocument, MAX_INLINE_DOCUMENT_BYTES)
+                } else null
+                val documentText = if (attachedDocument != null && mimeType == "text/plain") {
+                    readDocumentText(attachedDocument, MAX_TEXT_DOCUMENT_BYTES)
+                } else null
+                val query = prompt.ifBlank { messageText }
+                val relevantMemories = personalMemory.searchRelevant(query)
+                val answer = askGemini(
+                    apiKey,
+                    query,
+                    imageBytes,
+                    if (imageBytes != null) "image/jpeg" else if (documentBytes != null) "application/pdf" else null,
+                    documentBytes,
+                    documentText,
+                    previousMessages,
+                    relevantMemories
+                )
                 runOnUiThread {
                     stopAnswerAnimation()
                     addMessage(answer, false, chatId = responseChatId)
@@ -1379,6 +1472,11 @@ class RjAiActivity : Activity() {
     }
 
     private fun handleLocalCommand(prompt: String): Boolean {
+        val plan = ActionPlanner.parse(prompt)
+        if (plan != null) {
+            confirmAndExecutePlan(plan)
+            return true
+        }
         val open = Regex("(?i)^open app\\s*:\\s*(.+)$").matchEntire(prompt)
         if (open != null) {
             val requested = open.groupValues[1].trim()
@@ -1394,6 +1492,63 @@ class RjAiActivity : Activity() {
             return true
         }
         return false
+    }
+
+    private fun confirmAndExecutePlan(plan: ActionPlan) {
+        AlertDialog.Builder(this)
+            .setTitle("RJ action plan")
+            .setMessage("${plan.summary()}\n\nRJ will open the selected apps and Android activities. Please confirm the results in each app.")
+            .setNegativeButton("Cancel") { _, _ -> status.text = "Action plan cancelled." }
+            .setPositiveButton("Confirm and run") { _, _ -> executePlan(plan) }
+            .show()
+    }
+
+    private fun executePlan(plan: ActionPlan) {
+        val results = mutableListOf<String>()
+        plan.actions.forEach { action ->
+            val result = try {
+                when (action.type) {
+                    PlannedAction.Type.OPEN_APP -> {
+                        val launcherApps = packageManager.queryIntentActivities(
+                            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+                        )
+                        val app = launcherApps.firstOrNull {
+                            it.loadLabel(packageManager).toString().contains(action.value, ignoreCase = true)
+                        }
+                        val launchIntent = app?.let {
+                            packageManager.getLaunchIntentForPackage(it.activityInfo.packageName)
+                        }
+                        if (launchIntent == null) "Not found: ${action.value}"
+                        else {
+                            startActivity(launchIntent)
+                            "Opened ${action.value}"
+                        }
+                    }
+                    PlannedAction.Type.WEB_SEARCH -> {
+                        val searchIntent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.google.com/search?q=${Uri.encode(action.value)}")
+                        )
+                        startActivity(searchIntent)
+                        "Opened web results for ${action.value}"
+                    }
+                    PlannedAction.Type.SET_TIMER -> {
+                        val timerIntent = Intent(android.provider.AlarmClock.ACTION_SET_TIMER)
+                            .putExtra(android.provider.AlarmClock.EXTRA_LENGTH, action.value.toInt() * 60)
+                            .putExtra(android.provider.AlarmClock.EXTRA_MESSAGE, "RJ AI Study Session")
+                            .putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+                        startActivity(timerIntent)
+                        "Opened timer for ${action.value} minutes"
+                    }
+                }
+            } catch (_: ActivityNotFoundException) {
+                "Unavailable: ${action.value}"
+            } catch (_: SecurityException) {
+                "Not permitted: ${action.value}"
+            }
+            results.add(result)
+        }
+        status.text = results.joinToString(" · ")
     }
 
     private fun addMessage(
@@ -1660,17 +1815,46 @@ class RjAiActivity : Activity() {
         return output.toByteArray()
     }
 
+    private fun readDocumentBytes(uri: Uri, maxBytes: Int): ByteArray {
+        val output = ByteArrayOutputStream()
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Couldn't open the selected document." }
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                require(total <= maxBytes) { "PDF is too large to send. Choose a PDF smaller than 6 MB." }
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private fun readDocumentText(uri: Uri, maxBytes: Int): String {
+        val bytes = readDocumentBytes(uri, maxBytes)
+        return bytes.toString(Charsets.UTF_8).trim()
+            .ifBlank { error("The selected text document is empty.") }
+    }
+
     private fun askGemini(
         key: String,
         prompt: String,
-        photo: ByteArray?,
-        previousMessages: List<ChatEntry>
+        image: ByteArray?,
+        inlineMimeType: String?,
+        pdf: ByteArray?,
+        documentText: String?,
+        previousMessages: List<ChatEntry>,
+        relevantMemories: List<String>
     ): String {
         val systemInstruction = buildString {
             append("You are RJ, a helpful personal assistant. Understand Hindi, English, and Hinglish; reply in the user's language. ")
             append("Use conversation context, explain clearly, and admit uncertainty rather than inventing facts.")
-            val memory = personalMemory.readAll().joinToString("; ").trim()
-            if (memory.isNotEmpty()) append("\nUser-approved personal memory (use only when relevant): $memory")
+            if (relevantMemories.isNotEmpty()) {
+                append("\nRelevant user-approved local memories (use only if helpful): ")
+                append(relevantMemories.joinToString("; "))
+            }
         }
         val contents = JSONArray()
         previousMessages.forEach { entry ->
@@ -1680,10 +1864,17 @@ class RjAiActivity : Activity() {
                     .put("parts", JSONArray().put(JSONObject().put("text", entry.text)))
             )
         }
-        val parts = JSONArray().put(JSONObject().put("text", prompt.ifBlank { "Describe the attached photo." }))
-        if (photo != null) parts.put(JSONObject().put("inline_data", JSONObject()
-            .put("mime_type", "image/jpeg")
-            .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
+        val userText = buildString {
+            append(prompt.ifBlank { if (pdf != null || documentText != null) "Summarize and analyze the attached document." else "Describe the attached photo." })
+            if (!documentText.isNullOrBlank()) append("\n\nDocument text:\n${documentText.take(MAX_TEXT_DOCUMENT_CHARS)}")
+        }
+        val parts = JSONArray().put(JSONObject().put("text", userText))
+        val attachment = image ?: pdf
+        if (attachment != null && inlineMimeType != null) {
+            parts.put(JSONObject().put("inline_data", JSONObject()
+                .put("mime_type", inlineMimeType)
+                .put("data", android.util.Base64.encodeToString(attachment, android.util.Base64.NO_WRAP))))
+        }
         contents.put(JSONObject().put("role", "user").put("parts", parts))
         val body = JSONObject()
             .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction))))
@@ -1790,7 +1981,11 @@ class RjAiActivity : Activity() {
         private const val DRAWER_OVERLAY_ID = 0x524A01
         private const val REQUEST_AUDIO = 103
         private const val REQUEST_IMAGE = 101
+        private const val REQUEST_DOCUMENT = 104
         private const val REQUEST_VOICE = 102
+        private const val MAX_INLINE_DOCUMENT_BYTES = 6 * 1024 * 1024
+        private const val MAX_TEXT_DOCUMENT_BYTES = 1024 * 1024
+        private const val MAX_TEXT_DOCUMENT_CHARS = 100_000
     }
 
     private enum class HomeTab { HOME, CHAT, ACTIONS, MEMORY, PROFILE }

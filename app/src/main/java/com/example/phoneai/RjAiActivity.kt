@@ -689,21 +689,21 @@ class RjAiActivity : Activity() {
         } catch (_: ActivityNotFoundException) {
             status.text = "No browser is available on this phone."
         }
+    }
 
-        private fun hasValidatedInternet(): Boolean {
-            val connectivity = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-            val network = connectivity.activeNetwork ?: return false
-            val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
-            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        }
+    private fun hasValidatedInternet(): Boolean {
+        val connectivity = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = connectivity.activeNetwork ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
 
-        private fun updateNetworkStatus() {
-            val online = hasValidatedInternet()
-            networkStatusView?.apply {
-                text = if (online) "● ONLINE" else "● OFFLINE · LOCAL TOOLS"
-                setTextColor(hex(if (online) "#68DFFF" else "#FFC56E"))
-            }
+    private fun updateNetworkStatus() {
+        val online = hasValidatedInternet()
+        networkStatusView?.apply {
+            text = if (online) "● ONLINE" else "● OFFLINE · LOCAL TOOLS"
+            setTextColor(hex(if (online) "#68DFFF" else "#FFC56E"))
         }
     }
 

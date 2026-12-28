@@ -69,9 +69,6 @@ class RjAiActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var photoStatus: TextView
     private lateinit var handsFreeButton: TextView
-    private lateinit var homeNavButton: TextView
-    private lateinit var chatsNavButton: TextView
-    private lateinit var settingsNavButton: TextView
     private var apiKey = ""
     private var profileName = "Friend"
     private var chatHistory = mutableListOf<ChatEntry>()
@@ -170,67 +167,15 @@ class RjAiActivity : Activity() {
         page.addView(messages)
         scroller.addView(page)
         main.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
-        main.addView(buildBottomNavigation())
         main.addView(buildComposer())
         rootFrame.addView(main)
         rootFrame.addView(buildHistoryDrawer())
         setContentView(rootFrame)
     }
 
-    private fun buildBottomNavigation(): View {
-        val navigation = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setBackgroundColor(Color.WHITE)
-        }
-        homeNavButton = navigationButton("⌂", "Home") { selectHome() }
-        chatsNavButton = navigationButton("▤", "Chats") { selectChats() }
-        settingsNavButton = navigationButton("⚙", "Settings") {
-            updateNavigation(NavTab.SETTINGS)
-            showSettings()
-        }
-        navigation.addView(homeNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
-        navigation.addView(chatsNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
-        navigation.addView(settingsNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
-        updateNavigation(NavTab.HOME)
-        animateEntrance(navigation)
-        return navigation
-    }
-
-    private fun navigationButton(icon: String, title: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = "$icon\n$title"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setLineSpacing(0f, 0.9f)
-            typeface = Typeface.DEFAULT_BOLD
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-
-    private fun updateNavigation(selected: NavTab) {
-        val buttons = listOf(
-            NavTab.HOME to homeNavButton,
-            NavTab.CHATS to chatsNavButton,
-            NavTab.SETTINGS to settingsNavButton
-        )
-        buttons.forEach { (tab, button) ->
-            val active = tab == selected
-            button.setTextColor(hex(if (active) "#5368F7" else "#8A91A6"))
-            button.background = rounded(if (active) "#EEF0FF" else "#FFFFFF", 16)
-        }
-    }
-
-    private fun selectHome() {
-        startNewChat()
-    }
-
     private fun selectChats() {
         welcome.visibility = if (chatHistory.isEmpty()) View.VISIBLE else View.GONE
         messages.visibility = if (chatHistory.isEmpty()) View.GONE else View.VISIBLE
-        updateNavigation(if (chatHistory.isEmpty()) NavTab.HOME else NavTab.CHATS)
         status.text = if (chatHistory.isEmpty()) "Start a new chat by typing below." else ""
         if (chatHistory.isNotEmpty()) scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
     }
@@ -375,7 +320,6 @@ class RjAiActivity : Activity() {
         messages.removeAllViews()
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
-        updateNavigation(NavTab.HOME)
         status.text = ""
         imageUri = null
         photoStatus.visibility = View.GONE
@@ -392,7 +336,6 @@ class RjAiActivity : Activity() {
         photoStatus.visibility = View.GONE
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
-        updateNavigation(NavTab.CHATS)
         messages.removeAllViews()
         chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
         status.text = ""
@@ -472,7 +415,6 @@ class RjAiActivity : Activity() {
     }
 
     private fun showSettings() {
-        updateNavigation(NavTab.SETTINGS)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(8), dp(22), dp(4))
@@ -670,7 +612,6 @@ class RjAiActivity : Activity() {
         messages.removeAllViews()
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
-        updateNavigation(NavTab.HOME)
         preferences.edit().remove(CHAT_HISTORY_KEY).apply()
         refreshHistoryDrawer()
         status.text = "Chat history cleared"
@@ -1061,7 +1002,6 @@ class RjAiActivity : Activity() {
             status.text = "Add your Google Gemini API key in Settings to get AI answers"
             waitingForResponse = false
             stopRecognizer()
-            updateNavigation(NavTab.SETTINGS)
             showSettings()
             return
         }
@@ -1221,8 +1161,23 @@ class RjAiActivity : Activity() {
 
     private fun formatAssistantMessage(source: String): CharSequence {
         val output = SpannableStringBuilder()
-        source.lines().forEachIndexed { index, line ->
-            if (index > 0) output.append('\n')
+        var mathBlock = false
+        var renderedLines = 0
+        source.replace("\r", "").lines().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed == "\$\$") {
+                mathBlock = !mathBlock
+                return@forEach
+            }
+            if (trimmed.startsWith("```") || trimmed.matches(Regex("^(---+|___+|\\*\\*\\*+)$"))) {
+                return@forEach
+            }
+            if (renderedLines > 0) output.append('\n')
+            renderedLines++
+            if (mathBlock) {
+                output.append(formatLatex(line))
+                return@forEach
+            }
             val indentation = line.length - line.trimStart().length
             val content = line.substring(indentation)
             val heading = Regex("^#{1,3}\\s+").find(content)
@@ -1234,7 +1189,9 @@ class RjAiActivity : Activity() {
                 ?: 0
             val lineStart = output.length
             if (bullet != null) output.append("• ")
-            if (numbered != null) output.append(content.substring(0, prefixEnd))
+            if (numbered != null) {
+                output.append(content.substring(0, prefixEnd).replace(Regex("[.)]\\s*$"), ". "))
+            }
             appendInlineMarkdown(output, content.substring(prefixEnd))
             val lineEnd = output.length
             if (heading != null && lineEnd > lineStart) {
@@ -1247,14 +1204,31 @@ class RjAiActivity : Activity() {
     }
 
     private fun appendInlineMarkdown(output: SpannableStringBuilder, line: String) {
-        val markers = listOf("**", "__", "~~", "`", "*", "_")
+        val markers = listOf("**", "__", "~~", "`", "*")
         var index = 0
         while (index < line.length) {
+            if (line[index] == '$') {
+                val delimiter = if (line.startsWith("\$\$", index)) "\$\$" else "\$"
+                val closing = line.indexOf(delimiter, index + delimiter.length)
+                if (closing >= index + delimiter.length) {
+                    output.append(formatLatex(line.substring(index + delimiter.length, closing)))
+                    index = closing + delimiter.length
+                    continue
+                }
+                output.append(delimiter)
+                index += delimiter.length
+                continue
+            }
             val marker = markers.firstOrNull { line.startsWith(it, index) }
             val closing = marker?.let { line.indexOf(it, index + it.length) } ?: -1
             if (marker == null || closing <= index + marker.length) {
-                output.append(line[index])
-                index++
+                if (line.startsWith("\\$", index)) {
+                    output.append('$')
+                    index += 2
+                } else {
+                    output.append(line[index])
+                    index++
+                }
                 continue
             }
             val content = line.substring(index + marker.length, closing)
@@ -1278,6 +1252,42 @@ class RjAiActivity : Activity() {
             }
             index = closing + marker.length
         }
+    }
+
+    private fun formatLatex(source: String): String {
+        val symbols = mapOf(
+            "Delta" to "Δ", "alpha" to "α", "beta" to "β", "gamma" to "γ",
+            "theta" to "θ", "pi" to "π", "mu" to "μ", "lambda" to "λ",
+            "times" to "×", "cdot" to "·", "pm" to "±", "le" to "≤",
+            "ge" to "≥", "neq" to "≠", "infty" to "∞", "degree" to "°",
+            "circ" to "°"
+        )
+        var result = source
+            .replace(Regex("""\\+frac\s*\{([^{}]+)}\s*\{([^{}]+)}"""), "($1/$2)")
+            .replace(Regex("""\\+(left|right|,|;|!|quad|qquad)"""), "")
+            .replace(Regex("""\\+([A-Za-z]+)""")) { match ->
+                symbols[match.groupValues[1]] ?: match.groupValues[1]
+            }
+        result = result.replace(Regex("""\\+([_{}%#$&])""")) { it.groupValues[1] }
+        result = result.replace(Regex("""_\{?([0-9]+)\}?""")) { match ->
+            match.groupValues[1].map { subscriptDigit(it) }.joinToString("")
+        }
+        result = result.replace(Regex("""\^\{?([0-9+-]+)\}?""")) { match ->
+            match.groupValues[1].map { superscriptChar(it) }.joinToString("")
+        }
+        return result.replace("{", "").replace("}", "").replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun subscriptDigit(value: Char): Char = when (value) {
+        '0' -> '₀'; '1' -> '₁'; '2' -> '₂'; '3' -> '₃'; '4' -> '₄'
+        '5' -> '₅'; '6' -> '₆'; '7' -> '₇'; '8' -> '₈'; '9' -> '₉'
+        else -> value
+    }
+
+    private fun superscriptChar(value: Char): Char = when (value) {
+        '0' -> '⁰'; '1' -> '¹'; '2' -> '²'; '3' -> '³'; '4' -> '⁴'
+        '5' -> '⁵'; '6' -> '⁶'; '7' -> '⁷'; '8' -> '⁸'; '9' -> '⁹'
+        '+' -> '⁺'; '-' -> '⁻'; else -> value
     }
 
     private fun speak(value: String, utteranceId: String) {
@@ -1418,12 +1428,6 @@ class RjAiActivity : Activity() {
         private const val REQUEST_AUDIO = 103
         private const val REQUEST_IMAGE = 101
         private const val REQUEST_VOICE = 102
-    }
-
-    private enum class NavTab {
-        HOME,
-        CHATS,
-        SETTINGS
     }
 
     private data class ChatEntry(

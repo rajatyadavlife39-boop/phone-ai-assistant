@@ -27,11 +27,20 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.animation.DecelerateInterpolator
+import android.animation.ValueAnimator
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.StyleSpan
+import android.text.style.TypefaceSpan
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
@@ -80,6 +89,7 @@ class RjAiActivity : Activity() {
     private var selectedVoiceName: String? = null
     private var visible = false
     private var tts: TextToSpeech? = null
+    private var answerAnimator: ValueAnimator? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val restartListening = Runnable {
@@ -1067,11 +1077,13 @@ class RjAiActivity : Activity() {
         imageUri = null
         photoStatus.visibility = View.GONE
         status.text = "RJ AI is thinking..."
+        startAnswerAnimation()
         worker.execute {
             try {
                 val bytes = attached?.let { loadPhoto(it) }
                 val answer = askGemini(apiKey, prompt, bytes)
                 runOnUiThread {
+                    stopAnswerAnimation()
                     addMessage(answer, false, chatId = responseChatId)
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
@@ -1084,6 +1096,7 @@ class RjAiActivity : Activity() {
                 }
             } catch (error: Exception) {
                 runOnUiThread {
+                    stopAnswerAnimation()
                     val message = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
                     status.text = message
                     if (speakAnswer && handsFreeEnabled) {
@@ -1161,14 +1174,110 @@ class RjAiActivity : Activity() {
         if (hasPhoto) bubble.addView(text("▧  Photo attached", 12f, if (fromUser) "#E7E9FF" else "#68718B").apply {
             setPadding(0, 0, 0, dp(5))
         })
-        bubble.addView(text(value, 15f, if (fromUser) "#FFFFFF" else "#26304C"))
+        val messageText = text(value, 15f, if (fromUser) "#FFFFFF" else "#26304C")
+        if (!fromUser) messageText.text = formatAssistantMessage(value)
+        bubble.addView(messageText)
         if (!fromUser) bubble.addView(button("▶  Listen", "#EEF0FF", "#5368F7", 12f) {
             speak(value, "rj-ai-answer")
         }, LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(8) })
         row.addView(bubble, LinearLayout.LayoutParams(if (fromUser) dp(300) else dp(320), -2))
         messages.addView(row)
-        animateEntrance(row)
+        if (fromUser) {
+            animateEntrance(row)
+        } else {
+            row.alpha = 0f
+            row.scaleX = 0.97f
+            row.scaleY = 0.97f
+            row.translationY = dp(8).toFloat()
+            row.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationY(0f)
+                .setDuration(320)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
         scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun startAnswerAnimation() {
+        stopAnswerAnimation()
+        answerAnimator = ValueAnimator.ofInt(0, 3).apply {
+            duration = 900L
+            repeatCount = ValueAnimator.INFINITE
+            addUpdateListener { animator ->
+                val dots = ".".repeat(animator.animatedValue as Int)
+                status.text = "RJ AI is thinking$dots"
+            }
+            start()
+        }
+    }
+
+    private fun stopAnswerAnimation() {
+        answerAnimator?.cancel()
+        answerAnimator = null
+    }
+
+    private fun formatAssistantMessage(source: String): CharSequence {
+        val output = SpannableStringBuilder()
+        source.lines().forEachIndexed { index, line ->
+            if (index > 0) output.append('\n')
+            val indentation = line.length - line.trimStart().length
+            val content = line.substring(indentation)
+            val heading = Regex("^#{1,3}\\s+").find(content)
+            val bullet = Regex("^(?:[-*+]\\s+|•\\s+)").find(content)
+            val numbered = Regex("^\\d+[.)]\\s+").find(content)
+            val prefixEnd = heading?.range?.last?.plus(1)
+                ?: bullet?.range?.last?.plus(1)
+                ?: numbered?.range?.last?.plus(1)
+                ?: 0
+            val lineStart = output.length
+            if (bullet != null) output.append("• ")
+            if (numbered != null) output.append(content.substring(0, prefixEnd))
+            appendInlineMarkdown(output, content.substring(prefixEnd))
+            val lineEnd = output.length
+            if (heading != null && lineEnd > lineStart) {
+                output.setSpan(StyleSpan(Typeface.BOLD), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                output.setSpan(RelativeSizeSpan(1.12f), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                output.setSpan(ForegroundColorSpan(hex("#18213D")), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return output
+    }
+
+    private fun appendInlineMarkdown(output: SpannableStringBuilder, line: String) {
+        val markers = listOf("**", "__", "~~", "`", "*", "_")
+        var index = 0
+        while (index < line.length) {
+            val marker = markers.firstOrNull { line.startsWith(it, index) }
+            val closing = marker?.let { line.indexOf(it, index + it.length) } ?: -1
+            if (marker == null || closing <= index + marker.length) {
+                output.append(line[index])
+                index++
+                continue
+            }
+            val content = line.substring(index + marker.length, closing)
+            if (content.isBlank()) {
+                output.append(line[index])
+                index++
+                continue
+            }
+            val start = output.length
+            output.append(content)
+            val end = output.length
+            when (marker) {
+                "**", "__" -> output.setSpan(StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                "~~" -> output.setSpan(StrikethroughSpan(), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                "`" -> {
+                    output.setSpan(TypefaceSpan("monospace"), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    output.setSpan(BackgroundColorSpan(hex("#EEF0F6")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    output.setSpan(ForegroundColorSpan(hex("#374151")), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                else -> output.setSpan(StyleSpan(Typeface.ITALIC), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            index = closing + marker.length
+        }
     }
 
     private fun speak(value: String, utteranceId: String) {
@@ -1289,6 +1398,7 @@ class RjAiActivity : Activity() {
         waitingForSpeech = false
         stopRecognizer()
         handler.removeCallbacksAndMessages(null)
+        stopAnswerAnimation()
         worker.shutdownNow()
         tts?.shutdown()
         super.onDestroy()

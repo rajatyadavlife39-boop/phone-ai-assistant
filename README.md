@@ -1,51 +1,43 @@
-# RJ AI 2.0
+# RJ AI 2.1
 
 **Your Phone. Your Intelligence. Your RJ.**
 
-RJ AI is an Android assistant built on the existing Kotlin project. Version 2.0 keeps the v1.4 chat, Gemini requests, encrypted on-device API-key storage, speech input and output, image and PDF/TXT questions, saved conversations, SQLite memory, and supported Android intents.
+RJ AI 2.1 upgrades the existing Kotlin Android app and preserves its v2.0 Gemini chat, encrypted on-device API-key storage, speech input and text-to-speech, image/PDF/TXT attachments, local chat history, SQLite memory, and Android intent handoffs.
 
-## What is implemented
+## What works
 
-- Six destinations: **Home, Chat, Actions, Study, Memory, Settings**.
-- Dark animated command-center background and a lightweight Canvas orb with idle, listening, thinking, speaking, executing, and error states. The microphone recognizer provides a real listening amplitude signal; speaking uses a state animation and is not synchronized to measured TTS audio amplitude.
-- Foreground-only hands-free mode recognizes **“Hello RJ”** and **“Hey RJ”** while the app is active. Tapping the microphone during RJ's hands-free speech interrupts it. Android stops listening when the app is in the background.
-- Action plans for launching installed apps, opening Android Settings or browser search, setting a Clock timer, preparing SMS/WhatsApp drafts, and opening the phone dialer. Plans require confirmation. RJ does not send messages or place calls, and cannot confirm work performed inside another app. WhatsApp must be installed and able to handle the draft link.
-- Class 11 Physics, Chemistry, Mathematics, and Computer Science study prompts for notes, formulas/derivations, worked numericals, practice questions, mock tests, revision plans, and self-checks. Generated help requires internet and a configured Gemini API key.
-- User-edited local memory with an on/off switch for including relevant saved notes in online AI requests. Turning memory off retains the notes on-device but excludes them from prompts.
-- PDF files up to 6 MB and TXT files up to 1 MB can be sent to Gemini. PDF understanding uses Gemini inline document support; it is not local PDF text extraction. Unsupported, empty, and oversized files report errors.
-- Offline: saved chat history, saved memory notes, app and Settings shortcuts, and supported Android Clock handoffs. Gemini answers, web search, vision, document analysis, and generated study help need internet.
+- **Navigation:** No bottom navigation or permanent tabs. Tap the upper-left hamburger to open the animated left drawer with Home, Chat, Actions, Study, Memory, and Settings. Tap outside or press Android Back to close it. Long-press a saved chat to rename or delete it.
+- **UI:** Dark neon UI and Canvas orb; action cards now lay out icon and text side-by-side with readable title/description colors and enough height. The chat composer stays below the scroll area and uses Android `adjustResize` for the keyboard.
+- **Live connection indicator:** Shows ONLINE only when Android reports a validated internet connection; otherwise it displays OFFLINE · LOCAL TOOLS.
+- **Voice:** Existing foreground-only hands-free mode recognizes “Hello RJ” and “Hey RJ” while the app is open. It supports Hindi/English recognition service locales according to the device's configured locale. Tap the microphone while speech is playing to interrupt. No background microphone service is used.
+- **Memory and chats:** Locally saved conversations can be renamed/deleted. Approved SQLite notes can be edited/deleted and toggled off before inclusion in Gemini prompts.
+- **Study:** Class 11 Physics, Chemistry, Mathematics, and Computer Science prompts are available for notes, formulas/derivations, worked numericals, practice, mock tests, revision and self-checks. Generated help requires internet and a Gemini key; scores are not automatically tracked.
+- **Board context:** Study prompts can include CBSE, ISC, State board, or Other/not sure as context only; the app does not bundle or verify an official syllabus.
+- **Documents and images:** Existing image, PDF (up to 6 MB) and TXT (up to 1 MB) Gemini upload flows remain. PDFs are sent as Gemini inline document data; this build does not extract PDF page text locally or perform OCR on scanned PDFs. It reports file read/size errors.
+- **Actions:** A defined English/Hinglish action parser can prepare app launches, web searches, Settings, Android Clock timers/reminders, SMS/WhatsApp drafts, and dialer handoffs. Plans require confirmation. Message/call actions are never silently sent/placed. RJ reports Android handoffs, not completion in another app.
+- **Offline:** Saved chats, saved notes, local app/Settings shortcuts, and supported Clock handoffs. Gemini answers, web search, vision, cloud document analysis and generated study help require internet.
 
-## Set up and build
+## Build and install
 
-1. Install Android Studio with JDK 17 and Android SDK 35.
-2. Open this repository as a Gradle project and let Gradle sync.
-3. In Android Studio, build the debug APK, or run `gradle --no-daemon :app:assembleDebug` from the project root (the CI workflow uses Gradle 8.9). The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-4. On a phone, install the debug APK. The application ID is unchanged (`com.example.phoneai`), but these CI debug APKs use different generated signing certificates. Android will require uninstalling an existing v1.x build before installing v2.0.
-5. In **Settings → Profile and Gemini API key**, enter a Gemini API key to use online AI.
+1. Open this repository in Android Studio with JDK 17 and Android SDK 35, then sync Gradle.
+2. Build `:app:assembleDebug` or run `gradle --no-daemon :app:assembleDebug` from the project root (CI uses Gradle 8.9).
+3. Find the APK at `app/build/outputs/apk/debug/app-debug.apk`.
+4. Download `RJ-AI-v2.1-APK` for the APK and `RJ-AI-v2.1-Source` for the editable project ZIP from the same successful Actions run.
+5. In RJ AI Settings, enter your Gemini API key to use online AI.
 
-The GitHub Actions workflow builds and publishes `RJ-AI-v2.0.apk` as the `RJ-AI-v2.0-APK` artifact. Debug signing is for personal testing, not Play Store distribution.
+**Upgrade warning:** CI debug builds use newly generated signing keys. The v2.1 certificate will not match earlier v2.0 CI APKs. Android requires uninstalling v2.0 before installing v2.1; this deletes local conversations, memory and the encrypted API key. Enter the key again after installation. Future seamless updates require configuring and protecting one stable signing key.
 
-## Action command examples
+## Honest integration limits and setup needs
 
-- `Open YouTube and search Class 11 thermodynamics, then set a 45-minute timer`
-- `Send SMS to +15551234567: I will call you later`
-- `WhatsApp to +15551234567: Hello`
-- `Call +15551234567`
-- `Remind me in 20 minutes to take a break`
+- **Google Search:** The Research shortcut opens a real Google results page in the user's browser after checking that Android reports validated internet. Search results are not fetched, displayed, cited, or summarized inside RJ AI. An in-app results feature requires a trusted backend and a supported search API/provider configuration; none is configured here. No search API secret is embedded in the APK.
+- **Google sign-in:** Not implemented. No Firebase project, OAuth client ID, or SHA configuration was provided, so this project does not show a fake login control. Offline functionality does not require an account.
+- **Backend/API security:** Gemini currently receives the user's key entered in Settings, encrypted at rest with Android Keystore, and makes HTTPS requests directly from the phone. This is not a secure server-side key proxy; do not distribute publicly.
+- **Wake word:** Recognition is foreground-only. Android background wake phrase detection, a foreground service and notification are not implemented.
+- **Study tracking:** Chapter/content requests are prompts to Gemini, not a curriculum database. There are no verified past-year questions, board-specific syllabus selection, automatic mock-test grading, progress metrics, or weak-topic analytics.
+- **Physical device checks:** Build and packaging are verified in GitHub Actions. No Vivo Y20G was available for installation, UI screenshots, speech, OEM battery, or external intent tests.
 
-Message and call plans require confirmation. SMS opens the system message composer; WhatsApp opens a prefilled WhatsApp link when WhatsApp is installed; calls open the dialer. The user must review and complete these actions in Android or the other app. Timer reminders are handed to the installed Clock app and must be confirmed there. Unsupported or incomplete sensitive commands are not executed as partial plans.
+## Firebase/Google Sign-In setup required before implementation
 
-## Security, privacy, and known limits
+For a future authenticated build, create a Firebase project owned by the app owner; register Android package `com.example.phoneai`; add the release/debug SHA-1 and SHA-256 fingerprints; enable Google as a Firebase Authentication provider; configure the matching OAuth consent/client and download the project's `google-services.json`; then integrate and test the current Google Identity/Firebase Auth SDK flow. The project currently has no such credentials or Firebase dependencies. Do not put service-account secrets or private OAuth secrets in the Android app.
 
-- The API key remains encrypted with Android Keystore on this phone, but the app currently sends Gemini requests directly from the client. A client-side key is not equivalent to a secure backend; do not distribute this build publicly.
-- Google Sign-In is not configured. This repository has no Firebase project configuration or OAuth client ID, so no sign-in button or fake login flow was added.
-- Background wake-word listening is not implemented. Hands-free listening is visible and only active while RJ AI is in the foreground.
-- Action parsing handles a defined set of English/Hinglish commands; it is not a general autonomous planner. RJ only reports that it handed an action to Android or opened an app, not that the external task completed.
-- Study test scores and weak topics are not tracked automatically. Saved progress can be recorded manually in Memory.
-- There is no dedicated RJ notification/alarm scheduler; reminders use the Android Clock app where supported.
-- No physical Vivo Y20G test was available. CI verifies that the Android debug APK compiles and packages; device-specific installation, recognition quality, and OEM battery behavior must be checked on the target phone.
-- The previous v1.x CI signing key was not retained, and its certificate does not match v2.0. A one-time uninstall is required; uninstalling clears app-local chats, notes, and the encrypted API key. Enter the Gemini key again after installing. Seamless installs for future versions require a stable private signing key, which is not configured in this repository.
-
-## Release version
-
-The Android version is `2.0` (`versionCode` 6). For later releases, increment `versionCode` and update `versionName`; the Actions workflow uses the version name for the APK filename and artifact.
+Version is `2.1`, `versionCode` 7. Increment the version code for each later app update.

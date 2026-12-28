@@ -10,6 +10,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.widget.FrameLayout
 import android.security.keystore.KeyGenParameterSpec
@@ -69,12 +71,17 @@ class RjAiActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var photoStatus: TextView
     private lateinit var handsFreeButton: TextView
+    private var networkStatusView: TextView? = null
     private lateinit var coreOrb: AiCoreView
-    private lateinit var navButtons: List<TextView>
     private var actionStatus: TextView? = null
+    private lateinit var drawerItems: LinearLayout
+    private lateinit var navigationOverlay: FrameLayout
+    private lateinit var navigationDrawer: View
+    private var navigationDrawerOpen = false
     private var memoryEnabled = true
     private var selectedStudySubject = "Physics"
     private var studyTopic = ""
+    private var studyBoard = "CBSE"
     private var apiKey = ""
     private var profileName = "Friend"
     private var chatHistory = mutableListOf<ChatEntry>()
@@ -104,42 +111,10 @@ class RjAiActivity : Activity() {
         if (handsFreeEnabled && visible && !waitingForResponse && !waitingForSpeech) beginListening()
     }
 
-    private fun buildBottomNavigation(): View {
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            setBackgroundColor(hex("#091020"))
-        }
-        val items = listOf(
-            Triple("⌂", "Home", HomeTab.HOME),
-            Triple("▤", "Chat", HomeTab.CHAT),
-            Triple("✦", "Actions", HomeTab.ACTIONS),
-            Triple("✎", "Study", HomeTab.STUDY),
-            Triple("◇", "Memory", HomeTab.MEMORY),
-            Triple("⚙", "Settings", HomeTab.SETTINGS)
-        )
-        navButtons = items.map { (icon, label, tab) ->
-            val item = TextView(this).apply {
-                text = "$icon\n$label"
-                textSize = 10f
-                gravity = Gravity.CENTER
-                setLineSpacing(0f, 0.9f)
-                typeface = Typeface.DEFAULT_BOLD
-                isClickable = true
-                isFocusable = true
-                setOnClickListener { selectTab(tab) }
-            }
-            nav.addView(item, LinearLayout.LayoutParams(0, dp(52), 1f))
-            item
-        }
-        updateBottomNavigation()
-        return nav
-    }
-
     private fun selectTab(tab: HomeTab) {
         currentTab = tab
-        updateBottomNavigation()
+        updateDrawerSelection()
+        closeNavigationDrawer()
         when (tab) {
             HomeTab.HOME -> startNewChat()
             HomeTab.CHAT -> {
@@ -151,15 +126,6 @@ class RjAiActivity : Activity() {
             HomeTab.STUDY -> showStudy()
             HomeTab.MEMORY -> showMemory()
             HomeTab.SETTINGS -> showSettings()
-        }
-    }
-
-    private fun updateBottomNavigation() {
-        if (!::navButtons.isInitialized) return
-        navButtons.forEachIndexed { index, button ->
-            val selected = index == currentTab.ordinal
-            button.setTextColor(hex(if (selected) "#64D9FF" else "#8592AD"))
-            button.background = rounded(if (selected) "#142747" else "#091020", 13)
         }
     }
 
@@ -203,6 +169,7 @@ class RjAiActivity : Activity() {
         super.onResume()
         visible = true
         if (::coreOrb.isInitialized) coreOrb.setActive(true)
+        updateNetworkStatus()
         if (::rootFrame.isInitialized) {
             for (index in 0..1) rootFrame.getChildAt(index)?.let { animateBackgroundOrb(it, index) }
         }
@@ -248,10 +215,9 @@ class RjAiActivity : Activity() {
         page.addView(messages)
         scroller.addView(page)
         main.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
-        main.addView(buildBottomNavigation())
         main.addView(buildComposer())
         rootFrame.addView(main)
-        rootFrame.addView(buildHistoryDrawer())
+        rootFrame.addView(buildNavigationDrawer())
         setContentView(rootFrame)
     }
 
@@ -323,8 +289,7 @@ class RjAiActivity : Activity() {
             setBackgroundColor(Color.TRANSPARENT)
         }
         bar.addView(button("☰", "#101B30", "#72DFFF", 19f) {
-            refreshHistoryDrawer()
-            findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.VISIBLE
+            openNavigationDrawer()
         }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
         val logo = TextView(this).apply {
             text = "RJ"
@@ -341,10 +306,12 @@ class RjAiActivity : Activity() {
             setPadding(dp(11), 0, 0, 0)
         }
         heading.addView(text("RJ AI", 17f, "#F2F6FF", true))
-        heading.addView(text(if (apiKey.isBlank()) "● OFFLINE TOOLS" else "● GEMINI KEY SAVED", 8f, "#68DFFF", true).apply {
+        networkStatusView = text("", 8f, "#68DFFF", true).apply {
             letterSpacing = 0.1f
             setPadding(0, dp(2), 0, 0)
-        })
+        }
+        networkStatusView?.let { heading.addView(it) }
+        updateNetworkStatus()
         bar.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
         animateEntrance(heading, 45L)
         handsFreeButton = button("◉  Hello RJ", "#112442", "#69DFFF", 12f) { toggleHandsFree() }
@@ -473,7 +440,7 @@ class RjAiActivity : Activity() {
             Triple("⌖", "Maps", "Open a maps app") to { openMaps() }
         ).forEach { (item, onClick) ->
             val (icon, title, caption) = item
-            panel.addView(action(icon, title, caption, onClick), LinearLayout.LayoutParams(-1, dp(78)).apply {
+            panel.addView(action(icon, title, caption, onClick), LinearLayout.LayoutParams(-1, dp(90)).apply {
                 bottomMargin = dp(7)
             })
         }
@@ -489,6 +456,17 @@ class RjAiActivity : Activity() {
         panel.addView(text("PCM + Computer Science. Choose a subject and ask RJ for notes, practice, or revision.", 14f, "#CDD9EF").apply {
             setPadding(0, dp(7), 0, dp(11))
         })
+        panel.addView(button("Board / syllabus: $studyBoard  ▾", "#101A2D", "#70DFFF", 13f) {
+            val boards = arrayOf("CBSE", "ISC", "State board", "Other / not sure")
+            AlertDialog.Builder(this)
+                .setTitle("Choose board context")
+                .setItems(boards) { _, selected ->
+                    studyBoard = boards[selected]
+                    showStudy()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }, LinearLayout.LayoutParams(-1, dp(44)).apply { bottomMargin = dp(8) })
         val topic = EditText(this).apply {
             hint = "Chapter or topic (optional)"
             setSingleLine(true)
@@ -535,7 +513,7 @@ class RjAiActivity : Activity() {
                 val selectedTopic = topic.text.toString().trim().ifBlank { "ask me which chapter" }
                 studyTopic = topic.text.toString()
                 sendStudyPrompt(selectedStudySubject, selectedTopic, title)
-            }, LinearLayout.LayoutParams(-1, dp(74)).apply { bottomMargin = dp(7) })
+            }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(7) })
         }
         panel.addView(text("AI-generated study help needs internet and your Gemini API key. Saved notes and chat history are available offline. RJ does not yet track test scores automatically.", 12f, "#94A6C4").apply {
             setPadding(dp(2), dp(9), dp(2), 0)
@@ -544,7 +522,7 @@ class RjAiActivity : Activity() {
     }
 
     private fun sendStudyPrompt(subject: String, topic: String, task: String) {
-        val prompt = "I am studying Class 11 $subject. Topic: $topic. " +
+        val prompt = "I am studying Class 11 $subject ($studyBoard context). Topic: $topic. " +
             "Please help with: $task. Explain in simple language, ask a clarifying question if the topic is unclear, " +
             "and do not invent facts or syllabus details."
         composer.setText(prompt)
@@ -561,15 +539,15 @@ class RjAiActivity : Activity() {
         })
         panel.addView(action("◉", "Profile and Gemini API key", "Edit profile or change the encrypted local key") {
             showSettingsDialog()
-        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
         panel.addView(action("◷", "Conversation history", "${chatSessions.count { it.messages.isNotEmpty() }} chats saved on this device") {
             showChatHistory()
-        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
         panel.addView(action("♫", "Voice and speech", currentVoiceLabel()) { showVoicePicker() },
-            LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(8) })
+            LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
         panel.addView(action("◇", "Memory privacy", if (memoryEnabled) "Approved notes may be used when relevant" else "Memory context is off") {
             selectTab(HomeTab.MEMORY)
-        }, LinearLayout.LayoutParams(-1, dp(76)).apply { bottomMargin = dp(14) })
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(14) })
         panel.addView(text("Google Sign-In is not configured in this project; no Firebase project or OAuth client was supplied. No password is stored by RJ AI.", 12f, "#94A6C4"))
         panel.addView(text("Offline: saved chats, notes, app/settings shortcuts, and Android timer handoff. Online: Gemini replies, images/documents, web search, and generated study help.", 12f, "#94A6C4").apply {
             setPadding(0, dp(12), 0, 0)
@@ -701,11 +679,31 @@ class RjAiActivity : Activity() {
             composer.requestFocus()
             return
         }
+        if (!hasValidatedInternet()) {
+            status.text = "No validated internet connection. Search needs internet; saved chats and local actions remain available."
+            return
+        }
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}")))
-            status.text = "Opened web search results."
+            status.text = "Opened live Google results in your browser. RJ AI does not fetch or summarize those pages in-app."
         } catch (_: ActivityNotFoundException) {
             status.text = "No browser is available on this phone."
+        }
+
+        private fun hasValidatedInternet(): Boolean {
+            val connectivity = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val network = connectivity.activeNetwork ?: return false
+            val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+            return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+
+        private fun updateNetworkStatus() {
+            val online = hasValidatedInternet()
+            networkStatusView?.apply {
+                text = if (online) "● ONLINE" else "● OFFLINE · LOCAL TOOLS"
+                setTextColor(hex(if (online) "#68DFFF" else "#FFC56E"))
+            }
         }
     }
 
@@ -751,36 +749,59 @@ class RjAiActivity : Activity() {
         composer.setSelection(composer.text.length)
     }
 
-    private fun buildHistoryDrawer(): View {
+    private fun buildNavigationDrawer(): View {
         val overlay = FrameLayout(this).apply {
             id = DRAWER_OVERLAY_ID
             visibility = View.GONE
             setBackgroundColor(0x66000000)
         }
-        overlay.setOnClickListener { overlay.visibility = View.GONE }
+        navigationOverlay = overlay
+        overlay.setOnClickListener { closeNavigationDrawer() }
         val drawer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(12), dp(12))
+            setPadding(dp(16), dp(20), dp(16), dp(12))
             background = rounded("#091020", 0)
             isClickable = true
         }
         drawer.setOnClickListener { }
+        navigationDrawer = drawer
         val drawerWidth = min(dp(320), (resources.displayMetrics.widthPixels * 0.84f).toInt())
         overlay.addView(drawer, FrameLayout.LayoutParams(drawerWidth, -1, Gravity.START))
         val heading = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
         }
-        heading.addView(text("RJ AI", 20f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(text("RJ AI  •  v2.1", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(button("×", "#142039", "#9BAAC5", 22f) {
-            overlay.visibility = View.GONE
+            closeNavigationDrawer()
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
         drawer.addView(heading)
+        drawer.addView(text("Your Phone. Your Intelligence. Your RJ.", 11f, "#70DFFF").apply {
+            setPadding(0, dp(4), 0, dp(14))
+        })
+        drawer.addView(text("NAVIGATION", 10f, "#71DFFF", true).apply {
+            letterSpacing = 0.12f
+            setPadding(dp(3), dp(5), 0, dp(7))
+        })
+        drawerItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listOf(
+            Triple("⌂", "Home", HomeTab.HOME),
+            Triple("▤", "Chat", HomeTab.CHAT),
+            Triple("✦", "Actions", HomeTab.ACTIONS),
+            Triple("✎", "Study", HomeTab.STUDY),
+            Triple("◇", "Memory", HomeTab.MEMORY),
+            Triple("⚙", "Settings", HomeTab.SETTINGS)
+        ).forEach { (icon, label, tab) ->
+            drawerItems.addView(drawerNavigationItem(icon, label, tab), LinearLayout.LayoutParams(-1, dp(48)).apply {
+                bottomMargin = dp(4)
+            })
+        }
+        drawer.addView(drawerItems)
         drawer.addView(button("＋   New chat", "#10294B", "#73DCFF", 14f) {
-            overlay.visibility = View.GONE
             startNewChat()
+            closeNavigationDrawer()
             composer.requestFocus()
-        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(18); bottomMargin = dp(18) })
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10); bottomMargin = dp(16) })
         drawer.addView(text("RECENT CHATS", 11f, "#71DFFF", true).apply {
             letterSpacing = 0.08f
             setPadding(dp(4), 0, 0, dp(8))
@@ -790,7 +811,77 @@ class RjAiActivity : Activity() {
         listScroll.addView(historyItems)
         drawer.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         refreshHistoryDrawer()
+        updateDrawerSelection()
         return overlay
+    }
+
+    private fun drawerNavigationItem(icon: String, label: String, tab: HomeTab): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(13), 0, dp(10), 0)
+            background = rounded(if (tab == currentTab) "#153050" else "#0D1729", 14).apply {
+                setStroke(dp(1), hex(if (tab == currentTab) "#287BB0" else "#14223A"))
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { selectTab(tab) }
+            addView(text(icon, 19f, "#6ADFFF", true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(34), -1))
+            addView(text(label, 15f, if (tab == currentTab) "#FFFFFF" else "#D6E3F8", true).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+            }, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+
+    private fun updateDrawerSelection() {
+        if (!::drawerItems.isInitialized) return
+        val tabs = listOf(HomeTab.HOME, HomeTab.CHAT, HomeTab.ACTIONS, HomeTab.STUDY, HomeTab.MEMORY, HomeTab.SETTINGS)
+        tabs.forEachIndexed { index, tab ->
+            val item = drawerItems.getChildAt(index) as? LinearLayout ?: return@forEachIndexed
+            item.background = rounded(if (tab == currentTab) "#153050" else "#0D1729", 14).apply {
+                setStroke(dp(1), hex(if (tab == currentTab) "#287BB0" else "#14223A"))
+            }
+            (item.getChildAt(1) as? TextView)?.setTextColor(hex(if (tab == currentTab) "#FFFFFF" else "#D6E3F8"))
+        }
+    }
+
+    private fun openNavigationDrawer() {
+        if (navigationDrawerOpen) return
+        refreshHistoryDrawer()
+        updateDrawerSelection()
+        navigationDrawerOpen = true
+        navigationOverlay.visibility = View.VISIBLE
+        navigationOverlay.alpha = 0f
+        navigationDrawer.translationX = -dp(320).toFloat()
+        navigationOverlay.animate().alpha(1f).setDuration(180L).start()
+        navigationDrawer.animate().translationX(0f).setDuration(220L)
+            .setInterpolator(DecelerateInterpolator()).start()
+    }
+
+    private fun closeNavigationDrawer() {
+        if (!::navigationOverlay.isInitialized || !navigationDrawerOpen) return
+        navigationDrawerOpen = false
+        navigationOverlay.animate().alpha(0f).setDuration(160L).withEndAction {
+            if (!navigationDrawerOpen) navigationOverlay.visibility = View.GONE
+        }.start()
+        navigationDrawer.animate()
+            .translationX(-navigationDrawer.width.toFloat())
+            .setDuration(180L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
+    }
+
+    @Deprecated("Use system back dispatcher in newer Android versions")
+    override fun onBackPressed() {
+        if (navigationDrawerOpen) {
+            closeNavigationDrawer()
+            return
+        }
+        if (currentTab != HomeTab.HOME) {
+            selectTab(HomeTab.HOME)
+            return
+        }
+        super.onBackPressed()
     }
 
     private fun refreshHistoryDrawer() {
@@ -805,19 +896,82 @@ class RjAiActivity : Activity() {
         }
         savedChats.forEach { session ->
             val row = button("◷   ${session.title}", "#0D1729", "#DDE8FF", 14f) {
-                findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.GONE
+                closeNavigationDrawer()
                 openChat(session.id)
             }
             row.gravity = Gravity.CENTER_VERTICAL
             row.maxLines = 2
             row.setPadding(dp(10), 0, dp(8), 0)
+            row.setOnLongClickListener {
+                showChatActions(session)
+                true
+            }
             historyItems.addView(row, LinearLayout.LayoutParams(-1, dp(48)))
         }
     }
 
+    private fun showChatActions(session: ChatSession) {
+        AlertDialog.Builder(this)
+            .setTitle(session.title)
+            .setItems(arrayOf("Rename conversation", "Delete conversation")) { _, choice ->
+                when (choice) {
+                    0 -> renameChat(session)
+                    1 -> confirmDeleteChat(session)
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun renameChat(session: ChatSession) {
+        val name = EditText(this).apply {
+            setText(session.title)
+            setSingleLine(true)
+            setTextColor(hex("#F2F6FF"))
+            setHintTextColor(hex("#8592AD"))
+            hint = "Conversation title"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rename conversation")
+            .setView(name)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val value = name.text.toString().trim()
+                if (value.isBlank()) {
+                    status.text = "Conversation title cannot be empty."
+                } else {
+                    session.title = value.take(80)
+                    persistChatHistory()
+                    refreshHistoryDrawer()
+                    status.text = "Conversation renamed."
+                }
+            }
+            .show()
+    }
+
+    private fun confirmDeleteChat(session: ChatSession) {
+        AlertDialog.Builder(this)
+            .setTitle("Delete conversation?")
+            .setMessage("“${session.title}” will be removed from this device.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                val wasOpen = activeChatId == session.id
+                chatSessions.remove(session)
+                if (!preferences.edit().putString(CHAT_HISTORY_KEY, serializeChatHistory()).commit()) {
+                    chatSessions.add(session)
+                    status.text = "Couldn't delete this conversation from storage."
+                    return@setPositiveButton
+                }
+                if (wasOpen) startNewChat()
+                refreshHistoryDrawer()
+                status.text = "Conversation deleted."
+            }
+            .show()
+    }
+
     private fun startNewChat() {
         currentTab = HomeTab.HOME
-        updateBottomNavigation()
+        updateDrawerSelection()
         activeChatId = null
         chatHistory = mutableListOf()
         showChatPage()
@@ -834,7 +988,7 @@ class RjAiActivity : Activity() {
     private fun openChat(id: String) {
         val session = chatSessions.firstOrNull { it.id == id } ?: return
         currentTab = HomeTab.CHAT
-        updateBottomNavigation()
+        updateDrawerSelection()
         showChatPage()
         activeChatId = session.id
         chatHistory = session.messages
@@ -903,19 +1057,33 @@ class RjAiActivity : Activity() {
 
     private fun action(icon: String, title: String, subtitle: String, onClick: () -> Unit): View {
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), dp(13), dp(8), dp(12))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             background = rounded("#0D1729", 19).apply { setStroke(dp(1), hex("#27436A")) }
             isClickable = true
             isFocusable = true
+            minimumHeight = dp(72)
             setOnClickListener { onClick() }
         }
         card.addView(text(icon, 19f, "#68DFFF", true).apply {
             gravity = Gravity.CENTER
             background = rounded("#14294A", 12)
-        }, LinearLayout.LayoutParams(dp(36), dp(36)))
-        card.addView(text(title, 14f, "#E8F0FF", true).apply { setPadding(0, dp(10), 0, dp(3)) })
-        card.addView(text(subtitle, 11f, "#9CAACA"))
+        }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(12) })
+        val copy = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        copy.addView(text(title, 14f, "#F2F6FF", true).apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, LinearLayout.LayoutParams(-1, -2))
+        copy.addView(text(subtitle, 12f, "#AFC7E4").apply {
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(3), 0, 0)
+        }, LinearLayout.LayoutParams(-1, -2))
+        card.addView(copy, LinearLayout.LayoutParams(0, -2, 1f))
         animateEntrance(card, (homeAnimationIndex++ * 55L))
         card.setOnTouchListener { view, event ->
             when (event.action) {
@@ -1247,6 +1415,11 @@ class RjAiActivity : Activity() {
     }
 
     private fun persistChatHistory() {
+        preferences.edit().putString(CHAT_HISTORY_KEY, serializeChatHistory()).apply()
+        refreshHistoryDrawer()
+    }
+
+    private fun serializeChatHistory(): String {
         val savedChats = chatSessions.filter { it.messages.isNotEmpty() }.takeLast(MAX_SAVED_CHATS)
         val sessionsJson = JSONArray()
         savedChats.forEach { session ->
@@ -1266,8 +1439,7 @@ class RjAiActivity : Activity() {
                     .put("messages", messagesJson)
             )
         }
-        preferences.edit().putString(CHAT_HISTORY_KEY, JSONObject().put("sessions", sessionsJson).toString()).apply()
-        refreshHistoryDrawer()
+        return JSONObject().put("sessions", sessionsJson).toString()
     }
 
     private fun toggleHandsFree() {
@@ -1631,7 +1803,7 @@ class RjAiActivity : Activity() {
         waitingForResponse = speakAnswer
         if (speakAnswer) stopRecognizer()
         currentTab = HomeTab.CHAT
-        updateBottomNavigation()
+        updateDrawerSelection()
         showChatPage()
         selectChats()
         welcome.visibility = View.GONE

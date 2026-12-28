@@ -634,7 +634,7 @@ class RjAiActivity : Activity() {
             .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts))).toString()
         val encoded = URLEncoder.encode(key, "UTF-8")
-        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encoded").openConnection() as HttpURLConnection).apply {
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=$encoded").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 20000
             readTimeout = 60000

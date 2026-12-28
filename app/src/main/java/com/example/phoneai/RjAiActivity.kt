@@ -56,6 +56,9 @@ class RjAiActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var photoStatus: TextView
     private lateinit var handsFreeButton: TextView
+    private lateinit var homeNavButton: TextView
+    private lateinit var chatsNavButton: TextView
+    private lateinit var settingsNavButton: TextView
     private var apiKey = ""
     private var profileName = "Friend"
     private val chatHistory = mutableListOf<ChatEntry>()
@@ -148,8 +151,74 @@ class RjAiActivity : Activity() {
         page.addView(messages)
         scroller.addView(page)
         root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(buildBottomNavigation())
         root.addView(buildComposer())
         setContentView(root)
+    }
+
+    private fun buildBottomNavigation(): View {
+        val navigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setBackgroundColor(Color.WHITE)
+        }
+        homeNavButton = navigationButton("⌂", "Home") { selectHome() }
+        chatsNavButton = navigationButton("▤", "Chats") { selectChats() }
+        settingsNavButton = navigationButton("⚙", "Settings") {
+            updateNavigation(NavTab.SETTINGS)
+            showSettings()
+        }
+        navigation.addView(homeNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        navigation.addView(chatsNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        navigation.addView(settingsNavButton, LinearLayout.LayoutParams(0, dp(54), 1f))
+        updateNavigation(NavTab.HOME)
+        animateEntrance(navigation)
+        return navigation
+    }
+
+    private fun navigationButton(icon: String, title: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = "$icon\n$title"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setLineSpacing(0f, 0.9f)
+            typeface = Typeface.DEFAULT_BOLD
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun updateNavigation(selected: NavTab) {
+        val buttons = listOf(
+            NavTab.HOME to homeNavButton,
+            NavTab.CHATS to chatsNavButton,
+            NavTab.SETTINGS to settingsNavButton
+        )
+        buttons.forEach { (tab, button) ->
+            val active = tab == selected
+            button.setTextColor(hex(if (active) "#5368F7" else "#8A91A6"))
+            button.background = rounded(if (active) "#EEF0FF" else "#FFFFFF", 16)
+        }
+    }
+
+    private fun selectHome() {
+        welcome.visibility = View.VISIBLE
+        messages.visibility = View.GONE
+        updateNavigation(NavTab.HOME)
+        scroller.smoothScrollTo(0, 0)
+    }
+
+    private fun selectChats() {
+        welcome.visibility = View.GONE
+        messages.visibility = View.VISIBLE
+        updateNavigation(NavTab.CHATS)
+        if (chatHistory.isEmpty()) {
+            status.text = "Start chatting by typing a message below."
+        } else {
+            status.text = ""
+            scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+        }
     }
 
     private fun buildTopBar(): View {
@@ -218,6 +287,7 @@ class RjAiActivity : Activity() {
             setPadding(0, 0, 0, dp(15))
         })
         hero.addView(button("Start chatting   →", "#FFFFFF", "#4258E8", 14f) {
+            selectChats()
             composer.requestFocus()
             scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
         }, LinearLayout.LayoutParams(-1, dp(47)))
@@ -230,7 +300,10 @@ class RjAiActivity : Activity() {
         })
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val first = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        first.addView(action("✧", "Ask anything", "Get a helpful answer") { composer.requestFocus() }, cardParams())
+        first.addView(action("✧", "Ask anything", "Get a helpful answer") {
+            selectChats()
+            composer.requestFocus()
+        }, cardParams())
         first.addView(gap(dp(10)))
         first.addView(action("▧", "Ask with a photo", "Show me what you see") { pickImage() }, cardParams())
         grid.addView(first)
@@ -238,9 +311,8 @@ class RjAiActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, dp(10), 0, 0)
         }
-        second.addView(action("▦", "Open an app", "Choose an app to launch") { pickApp() }, cardParams())
-        second.addView(gap(dp(10)))
-        second.addView(action("↗", "Write a message", "Prepare an SMS to review") { composeSms() }, cardParams())
+        second.addView(action("↗", "Write a message", "Prepare an SMS to review") { composeSms() },
+            LinearLayout.LayoutParams(-1, dp(126)))
         grid.addView(second)
         home.addView(grid)
         home.addView(text("Hands-free: tap Hey RJ, then say “Hey RJ” followed by your question.", 12f, "#8991A7").apply {
@@ -324,6 +396,7 @@ class RjAiActivity : Activity() {
     }
 
     private fun showSettings() {
+        updateNavigation(NavTab.SETTINGS)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(8), dp(22), dp(4))
@@ -518,6 +591,7 @@ class RjAiActivity : Activity() {
         messages.removeAllViews()
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
+        updateNavigation(NavTab.HOME)
         preferences.edit().remove(CHAT_HISTORY_KEY).apply()
         status.text = "Chat history cleared"
     }
@@ -592,8 +666,6 @@ class RjAiActivity : Activity() {
 
     private fun restoreChatHistory() {
         if (chatHistory.isEmpty()) return
-        welcome.visibility = View.GONE
-        messages.visibility = View.VISIBLE
         chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
     }
 
@@ -825,24 +897,6 @@ class RjAiActivity : Activity() {
         startActivityForResult(intent, REQUEST_IMAGE)
     }
 
-    private fun pickApp() {
-        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .distinctBy { it.activityInfo.packageName }
-            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
-        if (apps.isEmpty()) {
-            status.text = "No launchable apps were found"
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Choose an app")
-            .setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, index ->
-                val launch = packageManager.getLaunchIntentForPackage(apps[index].activityInfo.packageName)
-                if (launch != null) startActivity(launch) else status.text = "This app can't be opened"
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-    }
-
     private fun composeSms() {
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -887,12 +941,14 @@ class RjAiActivity : Activity() {
             status.text = "Add your Google Gemini API key in Settings to get AI answers"
             waitingForResponse = false
             stopRecognizer()
+            updateNavigation(NavTab.SETTINGS)
             showSettings()
             return
         }
         val speakAnswer = handsFreeEnabled || fromHandsFree
         waitingForResponse = speakAnswer
         if (speakAnswer) stopRecognizer()
+        selectChats()
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
@@ -1116,6 +1172,12 @@ class RjAiActivity : Activity() {
         private const val REQUEST_AUDIO = 103
         private const val REQUEST_IMAGE = 101
         private const val REQUEST_VOICE = 102
+    }
+
+    private enum class NavTab {
+        HOME,
+        CHATS,
+        SETTINGS
     }
 
     private data class ChatEntry(

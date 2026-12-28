@@ -1,25 +1,25 @@
-# Phone AI
+# RJ AI
 
-Phone AI is an Android assistant powered by Gemini, with a redesigned home screen and chat experience. The home page includes quick actions to ask a question, attach a photo, choose an installed app, or prepare an SMS draft. Conversations support text, voice input, and spoken answers.
+RJ AI is a personal Android assistant powered by Google Gemini. It includes a refreshed home screen, chat UI, photo questions, voice input, spoken answers, app launching, SMS drafts, and an opt-in hands-free **Hey RJ** listening mode.
 
-## Download and install the APK
+## Install on your Android phone
 
 1. Open the repository's **Actions** tab and select the latest successful **Build Android APK** run.
-2. Download the `Phone-AI-debug-APK` artifact. On your phone, extract the downloaded ZIP to get `app-debug.apk`.
-3. Open the APK and approve Android's prompt to allow installation from the app you used to download it. Install the app.
-4. Open **Phone AI**, tap the gear icon, and enter your Gemini API key. It stays in the app's memory only and is cleared when the app closes.
+2. Download `Phone-AI-debug-APK` and extract the ZIP to get `app-debug.apk`.
+3. Open the APK on your phone and allow installation from your download app if Android asks.
+4. Open **RJ AI**, tap the gear icon, and enter a Google Gemini API key. It is held in memory only and cleared when the app closes.
 
-The debug APK is for personal testing and is not a Play Store release.
+This debug APK is intended for personal testing, not Play Store distribution.
 
-## Features
+## Use it
 
-- Ask Gemini questions by typing or using **Voice**; answers can be read aloud with **Listen**.
-- Attach an image and ask a question about it.
-- Open apps using the **Open an app** quick action, or type `open app: YouTube`.
-- Use **Write a message** to prepare an SMS. Review its recipient and contents in your messaging app, then tap **Send** yourself.
+- Ask Gemini questions by typing, tapping the microphone, or attaching a photo.
+- Tap **Hey RJ** and allow microphone access to enable hands-free listening while the app stays open. Say **“Hey RJ”** followed by your question; or say the wake phrase, wait for the listening prompt, then ask. Tap **Listening** to turn this mode off. Android stops listening when the app is in the background.
+- Tap **Open an app** to choose an installed app, or type `open app: YouTube`.
+- Tap **Write a message** to prepare an SMS. Review the recipient and message in your messaging app, then tap **Send** yourself.
 
-Android does not let an ordinary app silently control every other app or send messages without user consent. This app does not send SMS automatically.
+The app does not silently send SMS or control other apps. When a Gemini request fails, RJ AI displays the HTTP status and Google's API error detail to help diagnose an invalid key, disabled API access, quota, or connectivity issue.
 
 ## Build
 
-Pushing to `main` or manually starting **Build Android APK** in Actions builds a debug APK and uploads it as an artifact for 30 days. The app calls Google's Gemini API directly over HTTPS. Do not distribute this version to others: a public app should use a secure backend proxy rather than ask users to paste an API key into a client app.
+Pushing to `main` or manually starting **Build Android APK** in Actions creates a debug APK artifact available for 30 days. The app connects directly to Google's Gemini API over HTTPS. Do not distribute this version to others: a public app should use a secure backend proxy rather than putting user API keys in a client app.

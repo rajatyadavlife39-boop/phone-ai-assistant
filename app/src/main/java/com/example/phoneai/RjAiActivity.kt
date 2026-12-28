@@ -1,0 +1,715 @@
+package com.example.phoneai
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URLEncoder
+import java.net.URL
+import java.util.Locale
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+
+class RjAiActivity : Activity() {
+    private lateinit var page: LinearLayout
+    private lateinit var welcome: LinearLayout
+    private lateinit var messages: LinearLayout
+    private lateinit var scroller: ScrollView
+    private lateinit var composer: EditText
+    private lateinit var status: TextView
+    private lateinit var photoStatus: TextView
+    private lateinit var handsFreeButton: TextView
+    private var apiKey = ""
+    private var imageUri: Uri? = null
+    private var recognizer: SpeechRecognizer? = null
+    private var handsFreeEnabled = false
+    private var waitingForCommand = false
+    private var visible = false
+    private var tts: TextToSpeech? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private val handler = Handler(Looper.getMainLooper())
+    private val restartListening = Runnable { if (handsFreeEnabled && visible) beginListening() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.rgb(247, 248, 252)
+        window.navigationBarColor = Color.WHITE
+        window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        tts = TextToSpeech(this) { result ->
+            if (result == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault()
+        }
+        buildUi()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        if (handsFreeEnabled && hasAudioPermission()) beginListening()
+    }
+
+    override fun onPause() {
+        visible = false
+        stopRecognizer()
+        super.onPause()
+    }
+
+    private fun buildUi() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(hex("#F6F7FC"))
+        }
+        root.addView(buildTopBar())
+        scroller = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+            setPadding(0, 0, 0, dp(12))
+        }
+        page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), 0, dp(20), dp(12))
+        }
+        welcome = buildHome()
+        messages = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, dp(15))
+        }
+        page.addView(welcome)
+        page.addView(messages)
+        scroller.addView(page)
+        root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(buildComposer())
+        setContentView(root)
+    }
+
+    private fun buildTopBar(): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(12), dp(18), dp(14))
+            setBackgroundColor(hex("#F6F7FC"))
+        }
+        val logo = TextView(this).apply {
+            text = "RJ"
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded("#5368F7", 15)
+        }
+        bar.addView(logo, LinearLayout.LayoutParams(dp(43), dp(43)))
+        val heading = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(11), 0, 0, 0)
+        }
+        heading.addView(text("RJ AI", 17f, "#18213D", true))
+        heading.addView(text("YOUR PERSONAL ASSISTANT", 9f, "#8189A3", true).apply {
+            letterSpacing = 0.1f
+            setPadding(0, dp(2), 0, 0)
+        })
+        bar.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        handsFreeButton = button("◉  Hey RJ", "#E9ECFF", "#4E5BC8", 12f) { toggleHandsFree() }
+        bar.addView(handsFreeButton, LinearLayout.LayoutParams(-2, dp(40)).apply { rightMargin = dp(8) })
+        bar.addView(button("⚙", "#FFFFFF", "#4E5BC8", 20f) { showSettings() }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        return bar
+    }
+
+    private fun buildHome(): LinearLayout {
+        val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        home.addView(text("YOUR AI COMPANION", 11f, "#77809D", true).apply {
+            letterSpacing = 0.12f
+            setPadding(0, dp(19), 0, dp(8))
+        })
+        home.addView(text("A little help with\nanything today?", 31f, "#18213D", true).apply {
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        home.addView(text("Ask a question, share a photo, or just say Hey RJ.", 14f, "#737C96").apply {
+            setPadding(0, dp(9), 0, dp(19))
+        })
+
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(19), dp(18), dp(18))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(hex("#5268F5"), hex("#8059ED"))).apply { cornerRadius = dp(24).toFloat() }
+        }
+        hero.addView(text("✦  GEMINI AI", 10f, "#FFFFFF", true).apply {
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = rounded("#4054D5", 30)
+        }, LinearLayout.LayoutParams(-2, -2))
+        hero.addView(text("What can I help you with?", 20f, "#FFFFFF", true).apply {
+            setPadding(0, dp(15), 0, dp(5))
+        })
+        hero.addView(text("Helpful answers, ideas and everyday tasks.", 13f, "#E7E9FF").apply {
+            setPadding(0, 0, 0, dp(15))
+        })
+        hero.addView(button("Start chatting   →", "#FFFFFF", "#4258E8", 14f) {
+            composer.requestFocus()
+            scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+        }, LinearLayout.LayoutParams(-1, dp(47)))
+        home.addView(hero)
+
+        home.addView(text("QUICK ACTIONS", 11f, "#77809D", true).apply {
+            letterSpacing = 0.1f
+            setPadding(0, dp(23), 0, dp(11))
+        })
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val first = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        first.addView(action("✧", "Ask anything", "Get a helpful answer") { composer.requestFocus() }, cardParams())
+        first.addView(gap(dp(10)))
+        first.addView(action("▧", "Ask with a photo", "Show me what you see") { pickImage() }, cardParams())
+        grid.addView(first)
+        val second = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        second.addView(action("▦", "Open an app", "Choose an app to launch") { pickApp() }, cardParams())
+        second.addView(gap(dp(10)))
+        second.addView(action("↗", "Write a message", "Prepare an SMS to review") { composeSms() }, cardParams())
+        grid.addView(second)
+        home.addView(grid)
+        home.addView(text("Hands-free: tap Hey RJ, then say “Hey RJ” followed by your question.", 12f, "#8991A7").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(18), dp(8), dp(10))
+        })
+        return home
+    }
+
+    private fun buildComposer(): View {
+        val shell = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(9), dp(14), dp(10))
+            setBackgroundColor(Color.WHITE)
+            elevation = dp(8).toFloat()
+        }
+        photoStatus = text("", 12f, "#5368F7", true).apply { visibility = View.GONE }
+        shell.addView(photoStatus)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded("#F1F2F8", 22)
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+        }
+        row.addView(button("+", "#E7EAF7", "#5368F7", 22f) { pickImage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
+        composer = EditText(this).apply {
+            hint = "Message RJ AI..."
+            textSize = 15f
+            setTextColor(hex("#202945"))
+            setHintTextColor(hex("#9AA1B5"))
+            setPadding(dp(11), dp(8), dp(6), dp(8))
+            minLines = 1
+            maxLines = 4
+            background = null
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        }
+        composer.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false
+        }
+        row.addView(composer, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(button("●", "#F1F2F8", "#56617E", 15f) { quickVoice() }, LinearLayout.LayoutParams(dp(37), dp(41)))
+        row.addView(button("↑", "#5368F7", "#FFFFFF", 22f) { sendMessage() }, LinearLayout.LayoutParams(dp(41), dp(41)))
+        shell.addView(row)
+        status = text("", 11f, "#737C96").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(5), 0, 0)
+        }
+        shell.addView(status)
+        return shell
+    }
+
+    private fun cardParams() = LinearLayout.LayoutParams(0, dp(126), 1f)
+
+    private fun action(icon: String, title: String, subtitle: String, onClick: () -> Unit): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(13), dp(8), dp(12))
+            background = rounded("#FFFFFF", 19).apply { setStroke(dp(1), hex("#ECEEF5")) }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+        card.addView(text(icon, 19f, "#5368F7", true).apply {
+            gravity = Gravity.CENTER
+            background = rounded("#EEF0FF", 12)
+        }, LinearLayout.LayoutParams(dp(36), dp(36)))
+        card.addView(text(title, 14f, "#202945", true).apply { setPadding(0, dp(10), 0, dp(3)) })
+        card.addView(text(subtitle, 11f, "#858DA3"))
+        return card
+    }
+
+    private fun showSettings() {
+        val key = EditText(this).apply {
+            hint = "Paste Google Gemini API key"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+            setText(apiKey)
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(5), dp(24), 0)
+            addView(text("Your key is used to request answers from Google Gemini. It is not saved and clears when the app closes.", 14f, "#68718B").apply {
+                setPadding(0, 0, 0, dp(7))
+            })
+            addView(key)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("RJ AI settings")
+            .setView(panel)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Clear key") { _, _ -> apiKey = "" }
+            .setPositiveButton("Save for this session") { _, _ ->
+                apiKey = key.text.toString().trim()
+                status.text = if (apiKey.isBlank()) "API key cleared" else "Gemini API key is ready"
+            }
+            .show()
+    }
+
+    private fun toggleHandsFree() {
+        if (handsFreeEnabled) {
+            handsFreeEnabled = false
+            waitingForCommand = false
+            stopRecognizer()
+            handsFreeButton.text = "◉  Hey RJ"
+            handsFreeButton.background = rounded("#E9ECFF", 20)
+            handsFreeButton.setTextColor(hex("#4E5BC8"))
+            status.text = "Hands-free mode is off"
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            status.text = "Speech recognition is not available on this phone"
+            return
+        }
+        if (!hasAudioPermission()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            status.text = "Allow microphone access to use Hey RJ"
+            return
+        }
+        handsFreeEnabled = true
+        waitingForCommand = false
+        handsFreeButton.text = "● Listening"
+        handsFreeButton.background = rounded("#E4F6ED", 20)
+        handsFreeButton.setTextColor(hex("#18834E"))
+        status.text = "Say “Hey RJ” to wake me. Listening only while this app is open."
+        beginListening()
+    }
+
+    private fun quickVoice() {
+        if (handsFreeEnabled) {
+            status.text = "Say “Hey RJ” followed by your question"
+            return
+        }
+        if (!hasAudioPermission()) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your question")
+        }
+        try {
+            startActivityForResult(intent, REQUEST_VOICE)
+        } catch (_: ActivityNotFoundException) {
+            status.text = "No speech recognition app is available"
+        }
+    }
+
+    private fun hasAudioPermission() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun beginListening() {
+        if (!handsFreeEnabled || !visible || !hasAudioPermission()) return
+        try {
+            if (recognizer == null) {
+                recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                    setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            if (handsFreeEnabled) status.text = if (waitingForCommand) "I'm listening for your question..." else "Listening for “Hey RJ”..."
+                        }
+                        override fun onBeginningOfSpeech() { }
+                        override fun onRmsChanged(rmsdB: Float) { }
+                        override fun onBufferReceived(buffer: ByteArray?) { }
+                        override fun onEndOfSpeech() { }
+                        override fun onError(error: Int) {
+                            if (!handsFreeEnabled) return
+                            if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                handsFreeEnabled = false
+                                status.text = "Microphone permission is needed for hands-free mode"
+                                updateHandsFreeButton(false)
+                                return
+                            }
+                            scheduleListening(if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 350L else 1000L)
+                        }
+                        override fun onResults(results: Bundle?) {
+                            if (!handsFreeEnabled) return
+                            val heard = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().trim()
+                            handleHandsFreeResult(heard)
+                        }
+                        override fun onPartialResults(partialResults: Bundle?) { }
+                        override fun onEvent(eventType: Int, params: Bundle?) { }
+                    })
+                }
+            }
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+            recognizer?.startListening(intent)
+        } catch (_: SecurityException) {
+            status.text = "Microphone permission is required for hands-free mode"
+            handsFreeEnabled = false
+            updateHandsFreeButton(false)
+        } catch (_: IllegalStateException) {
+            scheduleListening(700L)
+        }
+    }
+
+    private fun handleHandsFreeResult(heard: String) {
+        val normalized = heard.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (waitingForCommand) {
+            waitingForCommand = false
+            if (heard.isNotBlank()) {
+                composer.setText(heard)
+                sendMessage()
+            } else status.text = "I didn't catch that. Say “Hey RJ” again."
+            scheduleListening(700L)
+            return
+        }
+        val wake = Regex("\\bhey\\s+rj\\b", RegexOption.IGNORE_CASE).find(normalized)
+        if (wake != null) {
+            val request = normalized.substring(wake.range.last + 1).trim()
+            if (request.isNotBlank()) {
+                composer.setText(request)
+                sendMessage()
+                status.text = "I heard you. Say “Hey RJ” for another question."
+            } else {
+                waitingForCommand = true
+                status.text = "Yes? I'm listening for your question..."
+            }
+        } else {
+            status.text = "Listening for “Hey RJ”..."
+        }
+        scheduleListening(500L)
+    }
+
+    private fun scheduleListening(delay: Long) {
+        handler.removeCallbacks(restartListening)
+        handler.postDelayed(restartListening, delay)
+    }
+
+    private fun stopRecognizer() {
+        handler.removeCallbacks(restartListening)
+        recognizer?.let {
+            it.cancel()
+            it.destroy()
+        }
+        recognizer = null
+    }
+
+    private fun updateHandsFreeButton(enabled: Boolean) {
+        handsFreeButton.text = if (enabled) "● Listening" else "◉  Hey RJ"
+        handsFreeButton.background = rounded(if (enabled) "#E4F6ED" else "#E9ECFF", 20)
+        handsFreeButton.setTextColor(hex(if (enabled) "#18834E" else "#4E5BC8"))
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            if (visible) {
+                handsFreeEnabled = true
+                waitingForCommand = false
+                updateHandsFreeButton(true)
+                beginListening()
+            }
+        } else if (requestCode == REQUEST_AUDIO) {
+            status.text = "Microphone permission was denied"
+        }
+    }
+
+    @Deprecated("Uses the platform activity result API for this starter app")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_VOICE && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                composer.setText(spoken)
+                composer.setSelection(composer.text.length)
+            }
+        } else if (requestCode == REQUEST_IMAGE && resultCode == RESULT_OK) {
+            imageUri = data?.data
+            photoStatus.text = "▧  Photo attached  ·  tap + to change"
+            photoStatus.visibility = if (imageUri == null) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun pickImage() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+        }
+        startActivityForResult(intent, REQUEST_IMAGE)
+    }
+
+    private fun pickApp() {
+        val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .distinctBy { it.activityInfo.packageName }
+            .sortedBy { it.loadLabel(packageManager).toString().lowercase(Locale.getDefault()) }
+        if (apps.isEmpty()) {
+            status.text = "No launchable apps were found"
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Choose an app")
+            .setItems(apps.map { it.loadLabel(packageManager).toString() }.toTypedArray()) { _, index ->
+                val launch = packageManager.getLaunchIntentForPackage(apps[index].activityInfo.packageName)
+                if (launch != null) startActivity(launch) else status.text = "This app can't be opened"
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun composeSms() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(4), dp(24), 0)
+        }
+        val number = EditText(this).apply { hint = "Phone number"; inputType = InputType.TYPE_CLASS_PHONE; setSingleLine(true) }
+        val message = EditText(this).apply { hint = "Your message"; minLines = 2; maxLines = 4 }
+        fields.addView(number)
+        fields.addView(message)
+        AlertDialog.Builder(this)
+            .setTitle("Write a message")
+            .setMessage("You will review the SMS in your messaging app before sending.")
+            .setView(fields)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Review SMS") { _, _ ->
+                val recipient = number.text.toString().trim()
+                val body = message.text.toString().trim()
+                if (recipient.isBlank() || body.isBlank()) {
+                    status.text = "Enter a phone number and a message"
+                } else openSms(recipient, body)
+            }
+            .show()
+    }
+
+    private fun openSms(number: String, body: String) {
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", number, null)).putExtra("sms_body", body)
+        try { startActivity(intent) } catch (_: ActivityNotFoundException) { status.text = "No SMS app is available" }
+    }
+
+    private fun sendMessage() {
+        val prompt = composer.text.toString().trim()
+        val attached = imageUri
+        if (prompt.isBlank() && attached == null) {
+            status.text = "Type a question or attach a photo first"
+            return
+        }
+        if (attached == null && handleLocalCommand(prompt)) {
+            composer.text.clear()
+            return
+        }
+        if (apiKey.isBlank()) {
+            status.text = "Add your Google Gemini API key in Settings to get AI answers"
+            showSettings()
+            return
+        }
+        welcome.visibility = View.GONE
+        messages.visibility = View.VISIBLE
+        addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
+        composer.text.clear()
+        imageUri = null
+        photoStatus.visibility = View.GONE
+        status.text = "RJ AI is thinking..."
+        worker.execute {
+            try {
+                val bytes = attached?.let { loadPhoto(it) }
+                val answer = askGemini(apiKey, prompt, bytes)
+                runOnUiThread {
+                    addMessage(answer, false)
+                    status.text = if (handsFreeEnabled) "Done. Say “Hey RJ” when you need me again." else ""
+                }
+            } catch (error: Exception) {
+                runOnUiThread {
+                    status.text = error.message ?: "Couldn't reach Gemini. Check your connection and API key."
+                }
+            }
+        }
+    }
+
+    private fun handleLocalCommand(prompt: String): Boolean {
+        val open = Regex("(?i)^open app\\s*:\\s*(.+)$").matchEntire(prompt)
+        if (open != null) {
+            val requested = open.groupValues[1].trim()
+            val apps = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            val item = apps.firstOrNull { it.loadLabel(packageManager).toString().contains(requested, true) }
+            val launch = item?.let { packageManager.getLaunchIntentForPackage(it.activityInfo.packageName) }
+            if (launch == null) status.text = "Couldn't find an installed app named $requested" else startActivity(launch)
+            return true
+        }
+        val sms = Regex("(?i)^send sms to\\s+(\\+?[0-9][0-9 -]{5,})\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).matchEntire(prompt)
+        if (sms != null) {
+            openSms(sms.groupValues[1].replace(" ", "").replace("-", ""), sms.groupValues[2].trim())
+            return true
+        }
+        return false
+    }
+
+    private fun addMessage(value: String, fromUser: Boolean, hasPhoto: Boolean = false) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (fromUser) Gravity.END else Gravity.START
+            setPadding(0, dp(5), 0, dp(5))
+        }
+        val bubble = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(15), dp(12), dp(15), dp(12))
+            background = if (fromUser) rounded("#5368F7", 20) else rounded("#FFFFFF", 20).apply {
+                setStroke(dp(1), hex("#ECEEF5"))
+            }
+        }
+        if (!fromUser) bubble.addView(text("✦  RJ AI", 10f, "#5368F7", true).apply { setPadding(0, 0, 0, dp(6)) })
+        if (hasPhoto) bubble.addView(text("▧  Photo attached", 12f, if (fromUser) "#E7E9FF" else "#68718B").apply {
+            setPadding(0, 0, 0, dp(5))
+        })
+        bubble.addView(text(value, 15f, if (fromUser) "#FFFFFF" else "#26304C"))
+        if (!fromUser) bubble.addView(button("▶  Listen", "#EEF0FF", "#5368F7", 12f) {
+            tts?.speak(value, TextToSpeech.QUEUE_FLUSH, null, "rj-ai-answer")
+        }, LinearLayout.LayoutParams(-2, dp(34)).apply { topMargin = dp(8) })
+        row.addView(bubble, LinearLayout.LayoutParams(if (fromUser) dp(300) else dp(320), -2))
+        messages.addView(row)
+        scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun loadPhoto(uri: Uri): ByteArray {
+        val bitmap = contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Couldn't open the selected photo" }
+            android.graphics.BitmapFactory.decodeStream(input)
+        } ?: error("Couldn't read the selected photo")
+        val longest = max(bitmap.width, bitmap.height)
+        val scale = min(1f, 1600f / longest)
+        val scaled = if (scale < 1f) BitmapFactory.createScaledBitmap(bitmap,
+            (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true) else bitmap
+        val output = ByteArrayOutputStream()
+        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, output)
+        if (scaled !== bitmap) scaled.recycle()
+        bitmap.recycle()
+        return output.toByteArray()
+    }
+
+    private fun askGemini(key: String, prompt: String, photo: ByteArray?): String {
+        val parts = JSONArray().put(JSONObject().put("text",
+            "You are a helpful, accurate assistant. Answer clearly and state uncertainty when needed. User question: ${prompt.ifBlank { "Describe the attached photo." }}"))
+        if (photo != null) parts.put(JSONObject().put("inline_data", JSONObject()
+            .put("mime_type", "image/jpeg")
+            .put("data", android.util.Base64.encodeToString(photo, android.util.Base64.NO_WRAP))))
+        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts))).toString()
+        val encoded = URLEncoder.encode(key, "UTF-8")
+        val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$encoded").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 60000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = try { JSONObject(response).optJSONObject("error")?.optString("message") } catch (_: Exception) { null }
+                val reason = when (code) {
+                    400 -> "Request rejected (400). Check the API key and request."
+                    401, 403 -> "Google rejected this API key ($code). Check that it is valid and Gemini API access is enabled."
+                    404 -> "Gemini model/API endpoint wasn't found (404)."
+                    429 -> "Gemini rate limit or free quota reached (429). Try again later or check your Google AI quota."
+                    in 500..599 -> "Google Gemini is temporarily unavailable ($code). Try again shortly."
+                    else -> "Google Gemini returned HTTP $code."
+                }
+                error(if (!detail.isNullOrBlank()) "$reason\n$detail" else reason)
+            }
+            val candidates = JSONObject(response).optJSONArray("candidates") ?: error("Gemini returned no answer. Check your API access and try again.")
+            val answerParts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                ?: error("Gemini returned no answer text. Try rephrasing your question.")
+            return (0 until answerParts.length()).mapNotNull { answerParts.optJSONObject(it)?.optString("text") }
+                .filter { it.isNotBlank() }.joinToString("\n").ifBlank { "Gemini returned an empty answer. Please try again." }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun button(caption: String, fill: String, foreground: String, size: Float, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = caption
+            textSize = size
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(hex(foreground))
+            background = rounded(fill, 16)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { onClick() }
+        }
+
+    private fun text(value: String, size: Float, foreground: String, bold: Boolean = false): TextView =
+        TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(hex(foreground))
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+        }
+
+    private fun rounded(fill: String, radius: Int) = GradientDrawable().apply {
+        setColor(hex(fill))
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun hex(value: String) = Color.parseColor(value)
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun gap(width: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(width, 1) }
+
+    override fun onDestroy() {
+        handsFreeEnabled = false
+        stopRecognizer()
+        handler.removeCallbacksAndMessages(null)
+        worker.shutdownNow()
+        tts?.shutdown()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_AUDIO = 103
+        private const val REQUEST_IMAGE = 101
+        private const val REQUEST_VOICE = 102
+    }
+}

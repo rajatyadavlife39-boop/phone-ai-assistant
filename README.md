@@ -20,7 +20,7 @@ RJ AI is an Android assistant built on the existing Kotlin project. Version 2.0 
 1. Install Android Studio with JDK 17 and Android SDK 35.
 2. Open this repository as a Gradle project and let Gradle sync.
 3. In Android Studio, build the debug APK, or run `gradle --no-daemon :app:assembleDebug` from the project root (the CI workflow uses Gradle 8.9). The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
-4. On a phone, install the debug APK. The application ID is unchanged (`com.example.phoneai`), so it can update the existing v1.x installation when Android accepts the signing key.
+4. On a phone, install the debug APK. The application ID is unchanged (`com.example.phoneai`), but these CI debug APKs use different generated signing certificates. Android will require uninstalling an existing v1.x build before installing v2.0.
 5. In **Settings → Profile and Gemini API key**, enter a Gemini API key to use online AI.
 
 The GitHub Actions workflow builds and publishes `RJ-AI-v2.0.apk` as the `RJ-AI-v2.0-APK` artifact. Debug signing is for personal testing, not Play Store distribution.
@@ -44,6 +44,7 @@ Message and call plans require confirmation. SMS opens the system message compos
 - Study test scores and weak topics are not tracked automatically. Saved progress can be recorded manually in Memory.
 - There is no dedicated RJ notification/alarm scheduler; reminders use the Android Clock app where supported.
 - No physical Vivo Y20G test was available. CI verifies that the Android debug APK compiles and packages; device-specific installation, recognition quality, and OEM battery behavior must be checked on the target phone.
+- The previous v1.x CI signing key was not retained, and its certificate does not match v2.0. A one-time uninstall is required; uninstalling clears app-local chats, notes, and the encrypted API key. Enter the Gemini key again after installing. Seamless installs for future versions require a stable private signing key, which is not configured in this repository.
 
 ## Release version
 

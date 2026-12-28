@@ -1,7 +1,6 @@
 package com.example.phoneai
 
 import android.Manifest
-import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -37,6 +36,20 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.lifecycle.lifecycleScope
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.launch
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
@@ -61,7 +74,7 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
 
-class RjAiActivity : Activity() {
+class RjAiActivity : ComponentActivity() {
     private lateinit var page: LinearLayout
     private lateinit var welcome: LinearLayout
     private lateinit var messages: LinearLayout
@@ -107,11 +120,18 @@ class RjAiActivity : Activity() {
     private var answerAnimator: ValueAnimator? = null
     private var currentTab = HomeTab.HOME
     private var assistantUiReady = false
+    private var firebaseAuth: FirebaseAuth? = null
+    private var loginMessage: TextView? = null
+    private var googleSignInInProgress = false
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
     private val launchScreenTask = Runnable {
         if (isFinishing || isDestroyed) return@Runnable
-        if (preferences.getBoolean(GUEST_MODE_KEY, false)) launchAssistantUi() else showLoginScreen()
+        if (preferences.getBoolean(GUEST_MODE_KEY, false) || firebaseAuth?.currentUser != null) {
+            launchAssistantUi()
+        } else {
+            showLoginScreen()
+        }
     }
     private val restartListening = Runnable {
         if (handsFreeEnabled && visible && !waitingForResponse && !waitingForSpeech) beginListening()
@@ -138,6 +158,7 @@ class RjAiActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        initializeFirebaseAuth()
         window.statusBarColor = Color.rgb(5, 8, 20)
         window.navigationBarColor = Color.rgb(5, 8, 20)
         tts = TextToSpeech(this) { result ->
@@ -289,15 +310,20 @@ class RjAiActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(7), 0, dp(18))
         })
-        val googleButton = button("G   Continue with Google", "#F8FAFF", "#17213A", 16f) { }
-        googleButton.isEnabled = false
-        googleButton.alpha = 0.62f
-        googleButton.contentDescription = "Google sign-in is not configured"
+        val googleButton = button("G   Continue with Google", "#F8FAFF", "#17213A", 16f) {
+            signInWithGoogle()
+        }
         welcomeCard.addView(googleButton, LinearLayout.LayoutParams(-1, dp(54)))
-        welcomeCard.addView(text("Google sign-in is unavailable until an owner-configured Firebase project and OAuth client are added.", 12f, "#B9C9E2").apply {
+        loginMessage = text(
+            if (hasGoogleSignInConfiguration()) "Sign in securely with your Google account." else "Setup needed: add Firebase configuration to enable Google sign-in.",
+            12f,
+            "#B9C9E2"
+        ).apply {
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(10), dp(4), dp(8))
-        })
+            contentDescription = "Google sign-in status"
+        }
+        welcomeCard.addView(loginMessage)
         welcomeCard.addView(button("View Google sign-in setup", "#14294A", "#72DFFF", 13f) {
             showGoogleSetupInstructions()
         }, LinearLayout.LayoutParams(-1, dp(42)))
@@ -326,7 +352,7 @@ class RjAiActivity : Activity() {
             setPadding(dp(9), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         content.addView(security, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        content.addView(text("RJ AI v2.2", 12f, "#8BA5C8").apply {
+        content.addView(text("RJ AI v2.3", 12f, "#8BA5C8").apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(20), 0, dp(8))
         })
@@ -343,6 +369,80 @@ class RjAiActivity : Activity() {
         launchAssistantUi()
     }
 
+    private fun initializeFirebaseAuth() {
+        val app = FirebaseApp.initializeApp(this) ?: return
+        firebaseAuth = FirebaseAuth.getInstance(app)
+    }
+
+    private fun hasGoogleSignInConfiguration(): Boolean =
+        firebaseAuth != null && resources.getIdentifier("default_web_client_id", "string", packageName) != 0
+
+    private fun signInWithGoogle() {
+        val auth = firebaseAuth
+        val webClientIdResource = resources.getIdentifier("default_web_client_id", "string", packageName)
+        if (auth == null || webClientIdResource == 0) {
+            loginMessage?.text = "Firebase isn't configured in this build. Follow the setup steps below."
+            showGoogleSetupInstructions()
+            return
+        }
+        if (googleSignInInProgress) return
+
+        googleSignInInProgress = true
+        loginMessage?.text = "Opening Google account selection…"
+        lifecycleScope.launch {
+            try {
+                val googleOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(getString(webClientIdResource))
+                    .setAutoSelectEnabled(false)
+                    .build()
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleOption)
+                    .build()
+                val credential = CredentialManager.create(this@RjAiActivity)
+                    .getCredential(this@RjAiActivity, request)
+                    .credential
+                if (credential !is CustomCredential ||
+                    credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    googleSignInInProgress = false
+                    loginMessage?.text = "Google returned an unsupported sign-in credential. Try again."
+                    return@launch
+                }
+
+                val idToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                val firebaseCredential = GoogleAuthProvider.getCredential(idToken, null)
+                auth.signInWithCredential(firebaseCredential).addOnCompleteListener(this@RjAiActivity) { task ->
+                    googleSignInInProgress = false
+                    val user = auth.currentUser
+                    if (task.isSuccessful && user != null) {
+                        val editor = preferences.edit().putBoolean(GUEST_MODE_KEY, false)
+                        user.displayName?.let { editor.putString(PROFILE_NAME_KEY, it) }
+                        if (editor.commit()) {
+                            profileName = user.displayName ?: profileName
+                            launchAssistantUi()
+                        } else {
+                            auth.signOut()
+                            loginMessage?.text = "Sign-in succeeded, but the session couldn't be saved locally. Please try again."
+                        }
+                    } else {
+                        loginMessage?.text = task.exception?.localizedMessage
+                            ?: "Google sign-in failed. Check Firebase Authentication setup and try again."
+                    }
+                }
+            } catch (_: GetCredentialCancellationException) {
+                googleSignInInProgress = false
+                loginMessage?.text = "Sign-in cancelled. You can try again or continue as Guest."
+            } catch (error: GetCredentialException) {
+                googleSignInInProgress = false
+                loginMessage?.text = "Google account selection failed: ${error.message ?: "check Google Play services and try again."}"
+            } catch (error: GoogleIdTokenParsingException) {
+                googleSignInInProgress = false
+                loginMessage?.text = "Google returned an invalid sign-in token: ${error.message ?: "try again."}"
+            }
+        }
+    }
+
     private fun launchAssistantUi() {
         if (assistantUiReady) return
         buildUi()
@@ -350,14 +450,22 @@ class RjAiActivity : Activity() {
     }
 
     private fun logoutGuest() {
+        val signedInUser = firebaseAuth?.currentUser
         AlertDialog.Builder(this)
-            .setTitle("Leave guest mode?")
-            .setMessage("Your locally saved chats and notes will stay on this device. This only returns to the welcome screen.")
+            .setTitle(if (signedInUser != null) "Sign out?" else "Leave guest mode?")
+            .setMessage(
+                if (signedInUser != null) {
+                    "Sign out ${signedInUser.email ?: "of your Google account"}? Local chats and notes will remain on this device."
+                } else {
+                    "Your locally saved chats and notes will stay on this device. This only returns to the welcome screen."
+                }
+            )
             .setNegativeButton("Stay", null)
             .setPositiveButton("Continue") { _, _ ->
                 if (!preferences.edit().putBoolean(GUEST_MODE_KEY, false).commit()) {
                     status.text = "Couldn't change account mode."
                 } else {
+                    firebaseAuth?.signOut()
                     assistantUiReady = false
                     showLoginScreen()
                 }
@@ -369,13 +477,14 @@ class RjAiActivity : Activity() {
         AlertDialog.Builder(this)
             .setTitle("Google sign-in setup required")
             .setMessage(
-                "Google authentication is not enabled in this build because no Firebase project or OAuth client was supplied.\n\n" +
-                    "1. Create a Firebase project and add Android app package com.example.phoneai.\n" +
-                    "2. In Firebase Console → Authentication → Sign-in method, enable Google.\n" +
-                    "3. Add the SHA-1 and SHA-256 fingerprints for the debug and release signing certificates.\n" +
-                    "4. Download the matching google-services.json into the app/ folder and configure the Firebase Android plugin and Firebase Auth dependencies.\n" +
-                    "5. Build and test Google account selection, success, cancellation, and errors before enabling sign-in.\n\n" +
-                    "Do not put service-account keys or OAuth client secrets in this app."
+                    "To turn on real Google sign-in:\n\n" +
+                        "1. Create a Firebase project at console.firebase.google.com.\n" +
+                        "2. Add an Android app with package name com.example.phoneai.\n" +
+                        "3. Add the SHA-1 and SHA-256 fingerprints for the APK signing key in Project settings → Your apps.\n" +
+                        "4. Open Authentication → Sign-in method and enable Google.\n" +
+                        "5. Download google-services.json and place it at the project path app/google-services.json.\n" +
+                        "6. Rebuild and install the APK signed with the matching key.\n\n" +
+                        "For a GitHub Actions build, add the JSON file contents as the repository Actions secret GOOGLE_SERVICES_JSON. Never add service-account keys or private OAuth secrets to the Android app or public repository."
             )
             .setPositiveButton("OK", null)
             .show()
@@ -697,16 +806,18 @@ class RjAiActivity : Activity() {
         panel.addView(text("RJ AI · Your Phone. Your Intelligence. Your RJ.", 15f, "#E4ECFB", true).apply {
             setPadding(0, dp(8), 0, dp(16))
         })
-        panel.addView(action("◉", "Profile and Account", if (preferences.getBoolean(GUEST_MODE_KEY, false)) "Guest Mode · local data remains on this device" else "No signed-in account") {
+        panel.addView(action("◉", "Profile and Account", accountDescription()) {
             AlertDialog.Builder(this)
                 .setTitle("Account")
-                .setMessage("Guest Mode is active. Chats and notes remain stored locally. Google sign-in needs Firebase/OAuth setup.")
-                .setPositiveButton("Google setup") { _, _ -> showGoogleSetupInstructions() }
+                .setMessage("${accountDescription()}. Local chats and notes remain on this device.")
+                .setPositiveButton(if (firebaseAuth?.currentUser != null) "Sign out" else "Google setup") { _, _ ->
+                    if (firebaseAuth?.currentUser != null) logoutGuest() else showGoogleSetupInstructions()
+                }
                 .setNegativeButton("Close", null)
                 .show()
         }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
-        panel.addView(action("⇄", "Google Sign-In", "Not configured · view owner setup instructions") {
-            showGoogleSetupInstructions()
+        panel.addView(action("⇄", "Google Sign-In", if (firebaseAuth?.currentUser != null) "Switch account or sign out" else "Set up Firebase to enable sign-in") {
+            if (firebaseAuth?.currentUser != null) logoutGuest() else showGoogleSetupInstructions()
         }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
         panel.addView(action("◉", "Profile and Gemini API key", "Edit profile or change the encrypted local key") {
             showSettingsDialog()
@@ -719,7 +830,7 @@ class RjAiActivity : Activity() {
         panel.addView(action("◇", "Memory privacy", if (memoryEnabled) "Approved notes may be used when relevant" else "Memory context is off") {
             selectTab(HomeTab.MEMORY)
         }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(14) })
-        panel.addView(text("Google Sign-In is not configured in this project; no Firebase project or OAuth client was supplied. No password is stored by RJ AI.", 12f, "#94A6C4"))
+        panel.addView(text("Google sign-in uses Firebase Authentication when a project config is supplied. No password is stored by RJ AI.", 12f, "#94A6C4"))
         panel.addView(text("Offline: saved chats, notes, app/settings shortcuts, and Android timer handoff. Online: Gemini replies, images/documents, web search, and generated study help.", 12f, "#94A6C4").apply {
             setPadding(0, dp(12), 0, 0)
         })
@@ -742,11 +853,11 @@ class RjAiActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(6), 0, dp(18))
         })
-        panel.addView(action("✦", "Personal AI Phone Assistant", "RJ AI · version 2.2") {}, LinearLayout.LayoutParams(-1, dp(90)))
+        panel.addView(action("✦", "Personal AI Phone Assistant", "RJ AI · version 2.3") {}, LinearLayout.LayoutParams(-1, dp(90)))
         panel.addView(text("This app can prepare supported Android actions and uses Google Gemini for online answers when you configure your own API key. Phone actions are handed to Android; RJ cannot verify what another app completes.", 13f, "#D1DEF2").apply {
             setPadding(dp(6), dp(16), dp(6), 0)
         })
-        panel.addView(text("Guest Mode works without signing in. Google Sign-In is not configured in this build.", 12f, "#AFC7E4").apply {
+        panel.addView(text(if (hasGoogleSignInConfiguration()) "Firebase Google sign-in is configured for this build." else "Firebase Google sign-in needs the app owner's project configuration.", 12f, "#AFC7E4").apply {
             setPadding(dp(6), dp(12), dp(6), 0)
         })
         setPageContent(panel)
@@ -755,6 +866,15 @@ class RjAiActivity : Activity() {
     private fun pagePanel() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(4), dp(10), dp(4), dp(18))
+    }
+
+    private fun accountDescription(): String {
+        val user = firebaseAuth?.currentUser
+        return when {
+            user != null -> "Signed in as ${user.displayName ?: user.email ?: "Google account"}"
+            preferences.getBoolean(GUEST_MODE_KEY, false) -> "Guest Mode · local data remains on this device"
+            else -> "Not signed in"
+        }
     }
 
     private fun setPageContent(content: View) {
@@ -968,7 +1088,7 @@ class RjAiActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
         }
-        heading.addView(text("RJ AI  •  v2.2", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(text("RJ AI  •  v2.3", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(button("×", "#142039", "#9BAAC5", 22f) {
             closeNavigationDrawer()
         }, LinearLayout.LayoutParams(dp(38), dp(38)))

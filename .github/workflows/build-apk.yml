@@ -23,8 +23,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Configure Firebase for Google sign-in
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Firebase config not supplied; Google sign-in will prompt for setup in the app."
+            exit 0
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          python3 -c 'import json; d=json.load(open("app/google-services.json")); names=[c.get("client_info",{}).get("android_client_info",{}).get("package_name") for c in d.get("client",[])]; assert "com.example.phoneai" in names, "google-services.json package must be com.example.phoneai"'
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
+      - name: Print debug signing fingerprints
+        run: |
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | grep -E 'SHA1:|SHA256:'
+          fi
       - name: Set RJ AI APK filename
         shell: bash
         run: |

@@ -1,13 +1,13 @@
-# RJ AI 2.2
+# RJ AI 2.3
 
 **Your Phone. Your Intelligence. Your RJ.**
 
-RJ AI 2.2 upgrades the existing Kotlin Android app and preserves its Gemini chat, encrypted on-device API-key storage, speech input and text-to-speech, image/PDF/TXT attachments, local chat history, SQLite memory, and Android intent handoffs.
+RJ AI 2.3 adds a real Google account sign-in path using Android Credential Manager and Firebase Authentication when the app owner supplies a Firebase project configuration. It preserves the existing Gemini chat, encrypted on-device API-key storage, speech input and text-to-speech, image/PDF/TXT attachments, local chat history, SQLite memory, and Android intent handoffs.
 
 ## What works
 
 - **Navigation:** No bottom navigation or permanent tabs. Tap the upper-left hamburger to open the animated left drawer with Home, Chat, Actions, Study, Memory, Settings, and About RJ AI. Tap outside or press Android Back to close it. Long-press a saved chat to rename or delete it.
-- **Welcome and guest mode:** A branded splash leads to Welcome Back on first launch. Guest Mode is persisted locally and opens the existing assistant without requiring an account; leaving Guest Mode keeps local chats and notes. Google sign-in is shown as unavailable until the app owner configures Firebase and OAuth; it does not simulate authentication.
+- **Welcome, Google sign-in and guest mode:** A branded splash leads to Welcome Back. Google sign-in uses Credential Manager to get a Google ID token, then authenticates with Firebase Auth; account sessions persist and Settings can sign out/switch accounts. Guest Mode is persisted locally and keeps local chats and notes. The sign-in flow requires the owner's `google-services.json`; without it, the app explains setup instead of pretending sign-in worked.
 - **Branding and About:** The APK manifest uses an Android adaptive launcher icon and themed monochrome asset, and the same RJ artwork appears on Welcome and About. The supplied reference image files were not present in the project/session files, so the current robot mark is a vector approximation, not the exact attached logo.
 - **About:** The drawer includes an About RJ AI destination with app identity and honest capability notes.
 - **UI:** Dark neon UI and Canvas orb; action cards now lay out icon and text side-by-side with readable title/description colors and enough height. The chat composer stays below the scroll area and uses Android `adjustResize` for the keyboard.
@@ -25,24 +25,30 @@ RJ AI 2.2 upgrades the existing Kotlin Android app and preserves its Gemini chat
 1. Open this repository in Android Studio with JDK 17 and Android SDK 35, then sync Gradle.
 2. Build `:app:assembleDebug` or run `gradle --no-daemon :app:assembleDebug` from the project root (CI uses Gradle 8.9).
 3. Find the APK at `app/build/outputs/apk/debug/app-debug.apk`.
-4. Download `RJ-AI-v2.2-APK` for the APK and `RJ-AI-v2.2-Source` for the editable project ZIP from the same successful Actions run.
+4. Download `RJ-AI-v2.3-APK` for the APK and `RJ-AI-v2.3-Source` for the editable project ZIP from the same successful Actions run.
 5. In RJ AI Settings, enter your Gemini API key to use online AI.
 
-**Upgrade warning:** CI debug builds use generated signing keys that may not match earlier APKs. If Android rejects an update because of a signature mismatch, uninstall the earlier build before installing v2.2. Uninstalling clears local chats, notes, and the encrypted API key. Future seamless updates require one stable private signing key.
+**Upgrade warning:** CI debug builds use generated signing keys that may not match earlier APKs. If Android rejects an update because of a signature mismatch, uninstall the earlier build before installing v2.3. Uninstalling clears local chats, notes, and the encrypted API key. Future seamless updates require one stable private signing key.
 
 ## Honest integration limits and setup needs
 
 - **Google Search:** The Research shortcut opens a real Google results page in the user's browser after checking that Android reports validated internet. Search results are not fetched, displayed, cited, or summarized inside RJ AI. An in-app results feature requires a trusted backend and a supported search API/provider configuration; none is configured here. No search API secret is embedded in the APK.
-- **Google sign-in:** Not configured. The welcome screen's Google button is disabled and points to setup instructions; no Firebase project, OAuth client ID, or SHA configuration was provided. Guest Mode is available.
+- **Google sign-in:** The real Credential Manager + Firebase Auth flow is implemented, but this repository has no Firebase project configuration. The Google button gives setup guidance until `google-services.json` is supplied. Guest Mode remains available without Firebase.
 - **Backend/API security:** Gemini currently receives the user's key entered in Settings, encrypted at rest with Android Keystore, and makes HTTPS requests directly from the phone. This is not a secure server-side key proxy; do not distribute publicly.
 - **Wake word:** Recognition is foreground-only. Android background wake phrase detection, a foreground service and notification are not implemented.
 - **Study tracking:** Chapter/content requests are prompts to Gemini, not a curriculum database. There are no verified past-year questions, board-specific syllabus selection, automatic mock-test grading, progress metrics, or weak-topic analytics.
 - **Physical device checks:** No Vivo Y20G or Android emulator was available for installation, UI screenshots, speech, OEM battery, or external intent tests.
 
-## Firebase/Google Sign-In setup required to enable login
+## Enable Google Sign-In (required before it can authenticate)
 
-Create a Firebase project owned by the app owner; register Android package `com.example.phoneai`; add the debug/release SHA-1 and SHA-256 fingerprints; enable Google as a Firebase Authentication provider; configure the matching OAuth client and download that project's `google-services.json` into `app/`. Then add and configure Firebase Auth and implement/test Google account selection, success, cancellation, logout and errors before enabling the button. This build has no Firebase credentials or authentication dependency. Do not put service-account secrets or private OAuth secrets in the Android app.
+1. In [Firebase Console](https://console.firebase.google.com/), create a project, then add an Android app with package name `com.example.phoneai`.
+2. In Firebase → Project settings → Your apps, add the SHA-1 and SHA-256 signing-certificate fingerprints for the APK you will install. For a local Android Studio debug build, run Gradle task `signingReport`; for a GitHub Actions build, use the fingerprints printed in that run's build log. If a later APK has a different signature, register its fingerprints too.
+3. In Firebase → Authentication → Sign-in method, enable **Google** and complete the requested support email/OAuth setup.
+4. Download the Firebase-generated `google-services.json`. For Android Studio/local builds, place it at `app/google-services.json`. This path is git-ignored; do not commit it.
+5. To build an APK in this repository's GitHub Actions workflow, open repository **Settings → Secrets and variables → Actions → New repository secret**, name it `GOOGLE_SERVICES_JSON`, and paste the full JSON file contents as its value. Rerun **Build Android APK**; the workflow validates the package name and feeds the config to Gradle without adding it to the source ZIP. Download the new `RJ-AI-v2.3-APK` artifact and install that exact APK whose signing fingerprint you registered.
 
-## v2.2 validation and remaining limitations
+The app's Google button uses Credential Manager to request a Google ID token and exchanges it with Firebase Authentication. No one can create or guess the user's Firebase project, OAuth client, or signing fingerprints from source code. Never paste service-account keys or private OAuth secrets into the app or a public repository.
 
-The project has no local Gradle installation or Android device/emulator in this environment, so an APK installation, Android 13 launcher appearance, UI/voice behavior, and auth flows have not been tested here. Google sign-in, Firebase, a search backend, and a secure Gemini proxy need owner-provided configuration. The attached reference images were unavailable as local files; the icon and login branding are recreated with an original vector approximation rather than those exact pixels. Version is `2.2`, `versionCode` 8.
+## v2.3 validation and remaining limitations
+
+The source build can be verified without Firebase credentials, but actual Google authentication cannot be tested until the owner configures Firebase, registers the signing fingerprints, and supplies `google-services.json`. No Android device/emulator was available for installation tests. Other external limitations remain: no secure Gemini backend or in-app web-search provider is configured, and the attached reference images were unavailable as local files, so the logo is an original vector approximation. Version is `2.3`, `versionCode` 9.

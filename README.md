@@ -1,6 +1,6 @@
 # RJ AI
 
-RJ AI is a personal Android assistant powered by Google Gemini. It includes a refreshed home screen, separate **Home**, **Chats**, and **Settings** navigation, photo questions, voice input, spoken answers, app launching by typed command, SMS drafts, and an opt-in hands-free **Hey RJ** listening mode.
+RJ AI is a personal Android assistant powered by Google Gemini. It includes a chat-first home screen, separate **Home**, **Chats**, and **Settings** navigation, a sidebar for previous conversations titled from their first message, photo questions, voice input, spoken answers, app launching by typed command, SMS drafts, and an opt-in hands-free **Hey RJ** listening mode.
 
 ## Install on your Android phone
 
@@ -14,6 +14,7 @@ This debug APK is intended for personal testing, not Play Store distribution.
 ## Use it
 
 - Ask Gemini questions by typing, tapping the microphone, or attaching a photo.
+- Tap **New chat** to start a conversation. Tap the menu button to open previous chats; each conversation is saved on-device and titled from its first message.
 - Tap **Hey RJ** and allow microphone access to enable hands-free voice conversation while the app stays open. Say **“Hey RJ”** followed by your question, or say the wake phrase, wait for RJ AI's spoken “Yes? I'm listening,” then ask. RJ AI speaks its answer and listens again for the next wake phrase. Tap **Listening** to turn this mode off. Android stops listening in the background; wake-word listening depends on Android's speech recognition service and is not Google's system-level always-on hotword.
 - In **Settings → Voice**, choose and preview a free text-to-speech voice already available on your phone. Use **Get more voice packs** to open Android's voice-data installer; availability and downloads depend on your phone's installed TTS engine. Your selection is remembered on the device.
 - Type `open app: YouTube` to launch a matching installed app.

@@ -11,6 +11,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.widget.FrameLayout
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.os.Handler
@@ -43,6 +44,7 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.net.URL
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -52,6 +54,8 @@ class RjAiActivity : Activity() {
     private lateinit var welcome: LinearLayout
     private lateinit var messages: LinearLayout
     private lateinit var scroller: ScrollView
+    private lateinit var rootFrame: FrameLayout
+    private lateinit var historyItems: LinearLayout
     private lateinit var composer: EditText
     private lateinit var status: TextView
     private lateinit var photoStatus: TextView
@@ -61,7 +65,9 @@ class RjAiActivity : Activity() {
     private lateinit var settingsNavButton: TextView
     private var apiKey = ""
     private var profileName = "Friend"
-    private val chatHistory = mutableListOf<ChatEntry>()
+    private var chatHistory = mutableListOf<ChatEntry>()
+    private val chatSessions = mutableListOf<ChatSession>()
+    private var activeChatId: String? = null
     private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
     private var imageUri: Uri? = null
     private var recognizer: SpeechRecognizer? = null
@@ -127,11 +133,14 @@ class RjAiActivity : Activity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
+        rootFrame = FrameLayout(this).apply {
+            setBackgroundColor(hex("#F6F7FC"))
+        }
+        val main = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(hex("#F6F7FC"))
         }
-        root.addView(buildTopBar())
+        main.addView(buildTopBar())
         scroller = ScrollView(this).apply {
             isFillViewport = true
             clipToPadding = false
@@ -150,10 +159,12 @@ class RjAiActivity : Activity() {
         page.addView(welcome)
         page.addView(messages)
         scroller.addView(page)
-        root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(buildBottomNavigation())
-        root.addView(buildComposer())
-        setContentView(root)
+        main.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        main.addView(buildBottomNavigation())
+        main.addView(buildComposer())
+        rootFrame.addView(main)
+        rootFrame.addView(buildHistoryDrawer())
+        setContentView(rootFrame)
     }
 
     private fun buildBottomNavigation(): View {
@@ -203,22 +214,15 @@ class RjAiActivity : Activity() {
     }
 
     private fun selectHome() {
-        welcome.visibility = View.VISIBLE
-        messages.visibility = View.GONE
-        updateNavigation(NavTab.HOME)
-        scroller.smoothScrollTo(0, 0)
+        startNewChat()
     }
 
     private fun selectChats() {
-        welcome.visibility = View.GONE
-        messages.visibility = View.VISIBLE
-        updateNavigation(NavTab.CHATS)
-        if (chatHistory.isEmpty()) {
-            status.text = "Start chatting by typing a message below."
-        } else {
-            status.text = ""
-            scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
-        }
+        welcome.visibility = if (chatHistory.isEmpty()) View.VISIBLE else View.GONE
+        messages.visibility = if (chatHistory.isEmpty()) View.GONE else View.VISIBLE
+        updateNavigation(if (chatHistory.isEmpty()) NavTab.HOME else NavTab.CHATS)
+        status.text = if (chatHistory.isEmpty()) "Start a new chat by typing below." else ""
+        if (chatHistory.isNotEmpty()) scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
     }
 
     private fun buildTopBar(): View {
@@ -228,6 +232,10 @@ class RjAiActivity : Activity() {
             setPadding(dp(20), dp(12), dp(18), dp(14))
             setBackgroundColor(hex("#F6F7FC"))
         }
+        bar.addView(button("☰", "#FFFFFF", "#4E5BC8", 19f) {
+            refreshHistoryDrawer()
+            findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.VISIBLE
+        }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
         val logo = TextView(this).apply {
             text = "RJ"
             textSize = 15f
@@ -236,7 +244,7 @@ class RjAiActivity : Activity() {
             setTextColor(Color.WHITE)
             background = rounded("#5368F7", 15)
         }
-        bar.addView(logo, LinearLayout.LayoutParams(dp(43), dp(43)))
+        bar.addView(logo, LinearLayout.LayoutParams(dp(40), dp(40)))
         animateEntrance(logo)
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -259,67 +267,125 @@ class RjAiActivity : Activity() {
     private fun buildHome(): LinearLayout {
         homeAnimationIndex = 0
         val home = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        home.addView(text("YOUR AI COMPANION", 11f, "#77809D", true).apply {
-            letterSpacing = 0.12f
-            setPadding(0, dp(19), 0, dp(8))
-        })
-        home.addView(text("A little help with\nanything today?", 31f, "#18213D", true).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-        })
-        home.addView(text("Ask a question, share a photo, or just say Hey RJ.", 14f, "#737C96").apply {
-            setPadding(0, dp(9), 0, dp(19))
-        })
-
-        val hero = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(19), dp(18), dp(18))
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(hex("#5268F5"), hex("#8059ED"))).apply { cornerRadius = dp(24).toFloat() }
-        }
-        hero.addView(text("✦  GEMINI AI", 10f, "#FFFFFF", true).apply {
-            setPadding(dp(10), dp(7), dp(10), dp(7))
-            background = rounded("#4054D5", 30)
-        }, LinearLayout.LayoutParams(-2, -2))
-        hero.addView(text("What can I help you with?", 20f, "#FFFFFF", true).apply {
-            setPadding(0, dp(15), 0, dp(5))
-        })
-        hero.addView(text("Helpful answers, ideas and everyday tasks.", 13f, "#E7E9FF").apply {
-            setPadding(0, 0, 0, dp(15))
-        })
-        hero.addView(button("Start chatting   →", "#FFFFFF", "#4258E8", 14f) {
-            selectChats()
-            composer.requestFocus()
-            scroller.post { scroller.fullScroll(View.FOCUS_DOWN) }
-        }, LinearLayout.LayoutParams(-1, dp(47)))
-        animateEntrance(hero, 70L)
-        home.addView(hero)
-
-        home.addView(text("QUICK ACTIONS", 11f, "#77809D", true).apply {
-            letterSpacing = 0.1f
-            setPadding(0, dp(23), 0, dp(11))
-        })
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val first = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        first.addView(action("✧", "Ask anything", "Get a helpful answer") {
-            selectChats()
-            composer.requestFocus()
-        }, cardParams())
-        first.addView(gap(dp(10)))
-        first.addView(action("▧", "Ask with a photo", "Show me what you see") { pickImage() }, cardParams())
-        grid.addView(first)
-        val second = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(10), 0, 0)
-        }
-        second.addView(action("↗", "Write a message", "Prepare an SMS to review") { composeSms() },
-            LinearLayout.LayoutParams(-1, dp(126)))
-        grid.addView(second)
-        home.addView(grid)
-        home.addView(text("Hands-free: tap Hey RJ, then say “Hey RJ” followed by your question.", 12f, "#8991A7").apply {
+        home.gravity = Gravity.CENTER_HORIZONTAL
+        home.setPadding(0, dp(70), 0, dp(24))
+        home.addView(text("✦", 42f, "#5368F7", true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(18), dp(8), dp(10))
+            setPadding(0, 0, 0, dp(18))
+        })
+        home.addView(text("What can I help with?", 25f, "#18213D", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(8))
+        })
+        home.addView(text("Start a new conversation with RJ AI.", 14f, "#737C96").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(22))
+        })
+        home.addView(button("＋   New chat", "#5368F7", "#FFFFFF", 15f) {
+            composer.requestFocus()
+            status.text = "Type your message below"
+        }, LinearLayout.LayoutParams(-1, dp(52)))
+        home.addView(button("▧   Ask about a photo", "#FFFFFF", "#4E5BC8", 14f) {
+            pickImage()
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
+        home.addView(text("Your previous chats are in the ☰ menu.", 12f, "#8991A7").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(25), 0, 0)
         })
         return home
+    }
+
+    private fun buildHistoryDrawer(): View {
+        val overlay = FrameLayout(this).apply {
+            id = DRAWER_OVERLAY_ID
+            visibility = View.GONE
+            setBackgroundColor(0x66000000)
+        }
+        overlay.setOnClickListener { overlay.visibility = View.GONE }
+        val drawer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(20), dp(12), dp(12))
+            background = rounded("#FFFFFF", 0)
+            isClickable = true
+        }
+        drawer.setOnClickListener { }
+        val drawerWidth = min(dp(320), (resources.displayMetrics.widthPixels * 0.84f).toInt())
+        overlay.addView(drawer, FrameLayout.LayoutParams(drawerWidth, -1, Gravity.START))
+        val heading = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+        }
+        heading.addView(text("RJ AI", 20f, "#18213D", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(button("×", "#F1F2F8", "#68718B", 22f) {
+            overlay.visibility = View.GONE
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        drawer.addView(heading)
+        drawer.addView(button("＋   New chat", "#EEF0FF", "#4E5BC8", 14f) {
+            overlay.visibility = View.GONE
+            startNewChat()
+            composer.requestFocus()
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(18); bottomMargin = dp(18) })
+        drawer.addView(text("RECENT CHATS", 11f, "#8991A7", true).apply {
+            letterSpacing = 0.08f
+            setPadding(dp(4), 0, 0, dp(8))
+        })
+        val listScroll = ScrollView(this)
+        historyItems = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        listScroll.addView(historyItems)
+        drawer.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        refreshHistoryDrawer()
+        return overlay
+    }
+
+    private fun refreshHistoryDrawer() {
+        if (!::historyItems.isInitialized) return
+        historyItems.removeAllViews()
+        val savedChats = chatSessions.filter { it.messages.isNotEmpty() }.asReversed()
+        if (savedChats.isEmpty()) {
+            historyItems.addView(text("Your chats will show up here.", 13f, "#8991A7").apply {
+                setPadding(dp(5), dp(12), dp(5), dp(12))
+            })
+            return
+        }
+        savedChats.forEach { session ->
+            val row = button("◷   ${session.title}", "#FFFFFF", "#303A56", 14f) {
+                findViewById<View>(DRAWER_OVERLAY_ID)?.visibility = View.GONE
+                openChat(session.id)
+            }
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.maxLines = 2
+            row.setPadding(dp(10), 0, dp(8), 0)
+            historyItems.addView(row, LinearLayout.LayoutParams(-1, dp(48)))
+        }
+    }
+
+    private fun startNewChat() {
+        activeChatId = null
+        chatHistory = mutableListOf()
+        messages.removeAllViews()
+        welcome.visibility = View.VISIBLE
+        messages.visibility = View.GONE
+        updateNavigation(NavTab.HOME)
+        status.text = ""
+        imageUri = null
+        photoStatus.visibility = View.GONE
+        composer.text.clear()
+        scroller.smoothScrollTo(0, 0)
+    }
+
+    private fun openChat(id: String) {
+        val session = chatSessions.firstOrNull { it.id == id } ?: return
+        activeChatId = session.id
+        chatHistory = session.messages
+        composer.text.clear()
+        imageUri = null
+        photoStatus.visibility = View.GONE
+        welcome.visibility = View.GONE
+        messages.visibility = View.VISIBLE
+        updateNavigation(NavTab.CHATS)
+        messages.removeAllViews()
+        chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
+        status.text = ""
     }
 
     private fun buildComposer(): View {
@@ -439,7 +505,7 @@ class RjAiActivity : Activity() {
         panel.addView(button("View saved conversation", "#EEF0FF", "#4E5BC8", 14f) {
             showChatHistory()
         }, LinearLayout.LayoutParams(-1, dp(44)))
-        panel.addView(text("${chatHistory.count { it.fromUser }} saved messages", 12f, "#8991A7").apply {
+        panel.addView(text("${chatSessions.count { it.messages.isNotEmpty() }} saved chats", 12f, "#8991A7").apply {
             setPadding(0, dp(5), 0, dp(7))
         })
         panel.addView(text("VOICE", 11f, "#77809D", true).apply {
@@ -560,7 +626,8 @@ class RjAiActivity : Activity() {
     }
 
     private fun showChatHistory() {
-        if (chatHistory.isEmpty()) {
+        val sessions = chatSessions.filter { it.messages.isNotEmpty() }.asReversed()
+        if (sessions.isEmpty()) {
             AlertDialog.Builder(this)
                 .setTitle("Chat history")
                 .setMessage("Your conversations will appear here after you chat with RJ AI.")
@@ -568,14 +635,12 @@ class RjAiActivity : Activity() {
                 .show()
             return
         }
-        val historyText = chatHistory.joinToString("\n\n") { entry ->
-            val speaker = if (entry.fromUser) profileName else "RJ AI"
-            "$speaker\n${entry.text}${if (entry.hasPhoto) "\n[Photo attached]" else ""}"
-        }
         AlertDialog.Builder(this)
-            .setTitle("Saved conversation")
-            .setMessage(historyText)
-            .setPositiveButton("Done", null)
+            .setTitle("Previous chats")
+            .setItems(sessions.map { it.title }.toTypedArray()) { _, index ->
+                openChat(sessions[index].id)
+            }
+            .setNegativeButton("Close", null)
             .show()
     }
 
@@ -590,11 +655,14 @@ class RjAiActivity : Activity() {
 
     private fun clearChatHistory() {
         chatHistory.clear()
+        chatSessions.clear()
+        activeChatId = null
         messages.removeAllViews()
         welcome.visibility = View.VISIBLE
         messages.visibility = View.GONE
         updateNavigation(NavTab.HOME)
         preferences.edit().remove(CHAT_HISTORY_KEY).apply()
+        refreshHistoryDrawer()
         status.text = "Chat history cleared"
     }
 
@@ -650,39 +718,78 @@ class RjAiActivity : Activity() {
     private fun readChatHistory() {
         val saved = preferences.getString(CHAT_HISTORY_KEY, null) ?: return
         try {
-            val entries = JSONArray(saved)
-            for (index in 0 until entries.length()) {
-                val entry = entries.getJSONObject(index)
-                chatHistory.add(
-                    ChatEntry(
-                        text = entry.getString("text"),
-                        fromUser = entry.getBoolean("fromUser"),
-                        hasPhoto = entry.optBoolean("hasPhoto")
-                    )
-                )
+            if (saved.trimStart().startsWith("[")) {
+                val oldEntries = parseChatEntries(JSONArray(saved))
+                if (oldEntries.isNotEmpty()) {
+                    chatSessions.add(ChatSession(UUID.randomUUID().toString(), titleFor(oldEntries), oldEntries))
+                    persistChatHistory()
+                }
+            } else {
+                val root = JSONObject(saved)
+                val savedSessions = root.optJSONArray("sessions") ?: JSONArray()
+                for (index in 0 until savedSessions.length()) {
+                    val item = savedSessions.optJSONObject(index) ?: continue
+                    val entries = parseChatEntries(item.optJSONArray("messages") ?: JSONArray())
+                    if (entries.isNotEmpty()) {
+                        chatSessions.add(
+                            ChatSession(
+                                item.optString("id", UUID.randomUUID().toString()),
+                                item.optString("title").ifBlank { titleFor(entries) },
+                                entries
+                            )
+                        )
+                    }
+                }
             }
         } catch (_: Exception) {
-            chatHistory.clear()
+            chatSessions.clear()
             preferences.edit().remove(CHAT_HISTORY_KEY).apply()
         }
     }
 
     private fun restoreChatHistory() {
-        if (chatHistory.isEmpty()) return
-        chatHistory.forEach { addMessage(it.text, it.fromUser, it.hasPhoto, persist = false) }
+        refreshHistoryDrawer()
+    }
+
+    private fun parseChatEntries(entries: JSONArray): MutableList<ChatEntry> =
+        MutableList(entries.length()) { index ->
+            val entry = entries.getJSONObject(index)
+            ChatEntry(
+                text = entry.getString("text"),
+                fromUser = entry.getBoolean("fromUser"),
+                hasPhoto = entry.optBoolean("hasPhoto")
+            )
+        }
+
+    private fun titleFor(entries: List<ChatEntry>): String {
+        val firstMessage = entries.firstOrNull { it.fromUser }?.text.orEmpty()
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return if (firstMessage.length > 36) "${firstMessage.take(33).trimEnd()}..." else firstMessage.ifBlank { "New chat" }
     }
 
     private fun persistChatHistory() {
-        val json = JSONArray()
-        chatHistory.forEach { entry ->
-            json.put(
+        val savedChats = chatSessions.filter { it.messages.isNotEmpty() }.takeLast(MAX_SAVED_CHATS)
+        val sessionsJson = JSONArray()
+        savedChats.forEach { session ->
+            val messagesJson = JSONArray()
+            session.messages.takeLast(MAX_HISTORY_ENTRIES).forEach { entry ->
+                messagesJson.put(
+                    JSONObject()
+                        .put("text", entry.text)
+                        .put("fromUser", entry.fromUser)
+                        .put("hasPhoto", entry.hasPhoto)
+                )
+            }
+            sessionsJson.put(
                 JSONObject()
-                    .put("text", entry.text)
-                    .put("fromUser", entry.fromUser)
-                    .put("hasPhoto", entry.hasPhoto)
+                    .put("id", session.id)
+                    .put("title", session.title)
+                    .put("messages", messagesJson)
             )
         }
-        preferences.edit().putString(CHAT_HISTORY_KEY, json.toString()).apply()
+        preferences.edit().putString(CHAT_HISTORY_KEY, JSONObject().put("sessions", sessionsJson).toString()).apply()
+        refreshHistoryDrawer()
     }
 
     private fun toggleHandsFree() {
@@ -955,6 +1062,7 @@ class RjAiActivity : Activity() {
         welcome.visibility = View.GONE
         messages.visibility = View.VISIBLE
         addMessage(prompt.ifBlank { "What is in this photo?" }, true, attached != null)
+        val responseChatId = activeChatId ?: return
         composer.text.clear()
         imageUri = null
         photoStatus.visibility = View.GONE
@@ -964,7 +1072,7 @@ class RjAiActivity : Activity() {
                 val bytes = attached?.let { loadPhoto(it) }
                 val answer = askGemini(apiKey, prompt, bytes)
                 runOnUiThread {
-                    addMessage(answer, false)
+                    addMessage(answer, false, chatId = responseChatId)
                     if (speakAnswer && handsFreeEnabled) {
                         waitingForResponse = false
                         status.text = "RJ AI is replying..."
@@ -1006,13 +1114,36 @@ class RjAiActivity : Activity() {
         return false
     }
 
-    private fun addMessage(value: String, fromUser: Boolean, hasPhoto: Boolean = false, persist: Boolean = true) {
+    private fun addMessage(
+        value: String,
+        fromUser: Boolean,
+        hasPhoto: Boolean = false,
+        persist: Boolean = true,
+        chatId: String? = null
+    ) {
         if (persist) {
-            chatHistory.add(ChatEntry(value, fromUser, hasPhoto))
-            if (chatHistory.size > MAX_HISTORY_ENTRIES) {
-                chatHistory.removeAt(0)
+            var activeSession = chatId?.let { id -> chatSessions.firstOrNull { it.id == id } }
+            if (activeSession == null && chatId == null && activeChatId != null) {
+                activeSession = chatSessions.firstOrNull { it.id == activeChatId }
+            }
+            if (activeSession == null && chatId == null) {
+                val session = ChatSession(UUID.randomUUID().toString(), "New chat", mutableListOf())
+                chatSessions.add(session)
+                activeChatId = session.id
+                chatHistory = session.messages
+                activeSession = session
+            }
+            if (activeSession == null) return
+            activeSession.messages.add(ChatEntry(value, fromUser, hasPhoto))
+            if (activeSession.messages.size > MAX_HISTORY_ENTRIES) {
+                activeSession.messages.removeAt(0)
+            }
+            if (activeSession.title == "New chat") {
+                activeSession.title = titleFor(activeSession.messages)
             }
             persistChatHistory()
+            if (activeChatId != activeSession.id) return
+            chatHistory = activeSession.messages
         }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1172,6 +1303,8 @@ class RjAiActivity : Activity() {
         private const val TTS_VOICE_KEY = "tts_voice_name"
         private const val KEY_ALIAS = "rj_ai_gemini_api_key"
         private const val MAX_HISTORY_ENTRIES = 100
+        private const val MAX_SAVED_CHATS = 50
+        private const val DRAWER_OVERLAY_ID = 0x524A01
         private const val REQUEST_AUDIO = 103
         private const val REQUEST_IMAGE = 101
         private const val REQUEST_VOICE = 102
@@ -1187,5 +1320,11 @@ class RjAiActivity : Activity() {
         val text: String,
         val fromUser: Boolean,
         val hasPhoto: Boolean
+    )
+
+    private data class ChatSession(
+        val id: String,
+        var title: String,
+        val messages: MutableList<ChatEntry>
     )
 }

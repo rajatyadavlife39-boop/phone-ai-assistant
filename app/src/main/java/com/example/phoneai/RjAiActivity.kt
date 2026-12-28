@@ -14,6 +14,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.os.Handler
@@ -105,8 +106,13 @@ class RjAiActivity : Activity() {
     private var tts: TextToSpeech? = null
     private var answerAnimator: ValueAnimator? = null
     private var currentTab = HomeTab.HOME
+    private var assistantUiReady = false
     private val worker = Executors.newSingleThreadExecutor()
     private val handler = Handler(Looper.getMainLooper())
+    private val launchScreenTask = Runnable {
+        if (isFinishing || isDestroyed) return@Runnable
+        if (preferences.getBoolean(GUEST_MODE_KEY, false)) launchAssistantUi() else showLoginScreen()
+    }
     private val restartListening = Runnable {
         if (handsFreeEnabled && visible && !waitingForResponse && !waitingForSpeech) beginListening()
     }
@@ -126,6 +132,7 @@ class RjAiActivity : Activity() {
             HomeTab.STUDY -> showStudy()
             HomeTab.MEMORY -> showMemory()
             HomeTab.SETTINGS -> showSettings()
+            HomeTab.ABOUT -> showAbout()
         }
     }
 
@@ -161,8 +168,8 @@ class RjAiActivity : Activity() {
             }
         }
         readChatHistory()
-        buildUi()
-        restoreChatHistory()
+        showLaunchSplash()
+        handler.postDelayed(launchScreenTask, SPLASH_DURATION_MS)
     }
 
     override fun onResume() {
@@ -219,6 +226,159 @@ class RjAiActivity : Activity() {
         rootFrame.addView(main)
         rootFrame.addView(buildNavigationDrawer())
         setContentView(rootFrame)
+        assistantUiReady = true
+    }
+
+    private fun showLaunchSplash() {
+        rootFrame = FrameLayout(this).apply { setBackgroundColor(hex("#050814")) }
+        addAnimatedBackground()
+        val splash = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+        }
+        splash.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_rj_brand)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "RJ AI robot logo"
+        }, LinearLayout.LayoutParams(dp(220), dp(220)))
+        splash.addView(text("RJ AI", 30f, "#F5FAFF", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(4))
+        })
+        splash.addView(text("Your Phone. Your Intelligence. Your RJ.", 14f, "#71E2FF").apply {
+            gravity = Gravity.CENTER
+        })
+        rootFrame.addView(splash, FrameLayout.LayoutParams(-1, -1))
+        setContentView(rootFrame)
+    }
+
+    private fun showLoginScreen() {
+        assistantUiReady = false
+        rootFrame = FrameLayout(this).apply { setBackgroundColor(hex("#050814")) }
+        addAnimatedBackground()
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            clipToPadding = false
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(22), dp(18), dp(22), dp(22))
+        }
+        content.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_rj_brand)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "RJ AI robot logo"
+        }, LinearLayout.LayoutParams(dp(210), dp(210)))
+        content.addView(text("RJ AI", 31f, "#F4F8FF", true).apply { gravity = Gravity.CENTER })
+        content.addView(text("Your Phone. Your Intelligence. Your RJ.", 14f, "#70E3FF", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(22))
+        })
+
+        val welcomeCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(18), dp(20), dp(18), dp(20))
+            background = rounded("#101A35", 26).apply { setStroke(dp(1), hex("#347DF5")) }
+            elevation = dp(8).toFloat()
+        }
+        welcomeCard.addView(text("Welcome Back!", 25f, "#F7FAFF", true).apply { gravity = Gravity.CENTER })
+        welcomeCard.addView(text("Sign in to unlock online AI features", 14f, "#C6D9F5").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(7), 0, dp(18))
+        })
+        val googleButton = button("G   Continue with Google", "#F8FAFF", "#17213A", 16f) { }
+        googleButton.isEnabled = false
+        googleButton.alpha = 0.62f
+        googleButton.contentDescription = "Google sign-in is not configured"
+        welcomeCard.addView(googleButton, LinearLayout.LayoutParams(-1, dp(54)))
+        welcomeCard.addView(text("Google sign-in is unavailable until an owner-configured Firebase project and OAuth client are added.", 12f, "#B9C9E2").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(10), dp(4), dp(8))
+        })
+        welcomeCard.addView(button("View Google sign-in setup", "#14294A", "#72DFFF", 13f) {
+            showGoogleSetupInstructions()
+        }, LinearLayout.LayoutParams(-1, dp(42)))
+        content.addView(welcomeCard, LinearLayout.LayoutParams(-1, -2))
+
+        content.addView(text("OR", 13f, "#46DFFF", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(15), 0, dp(15))
+        })
+        content.addView(button("◉   Continue as Guest", "#0A1D48", "#F2F7FF", 16f) {
+            enterGuestMode()
+        }, LinearLayout.LayoutParams(-1, dp(64)))
+        content.addView(text("Use local chats, saved notes, supported phone actions and timers without an account. Online Gemini and document/image AI still require internet and your API key.", 12f, "#B8CBE5").apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(10), dp(6), dp(12))
+        })
+
+        val security = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(13), dp(16), dp(13))
+            background = rounded("#0C1731", 18).apply { setStroke(dp(1), hex("#324B8D")) }
+        }
+        security.addView(text("◇", 26f, "#36E2FF", true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(46), dp(48)))
+        security.addView(text("Local chats and notes stay on this device. AI requests go to Google Gemini when you choose to use them.", 12f, "#D5E3F8").apply {
+            setPadding(dp(9), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(security, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(text("RJ AI v2.2", 12f, "#8BA5C8").apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(20), 0, dp(8))
+        })
+        scroll.addView(content)
+        rootFrame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        setContentView(rootFrame)
+    }
+
+    private fun enterGuestMode() {
+        if (!preferences.edit().putBoolean(GUEST_MODE_KEY, true).commit()) {
+            Toast.makeText(this, "Couldn't save guest mode on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        launchAssistantUi()
+    }
+
+    private fun launchAssistantUi() {
+        if (assistantUiReady) return
+        buildUi()
+        restoreChatHistory()
+    }
+
+    private fun logoutGuest() {
+        AlertDialog.Builder(this)
+            .setTitle("Leave guest mode?")
+            .setMessage("Your locally saved chats and notes will stay on this device. This only returns to the welcome screen.")
+            .setNegativeButton("Stay", null)
+            .setPositiveButton("Continue") { _, _ ->
+                if (!preferences.edit().putBoolean(GUEST_MODE_KEY, false).commit()) {
+                    status.text = "Couldn't change account mode."
+                } else {
+                    assistantUiReady = false
+                    showLoginScreen()
+                }
+            }
+            .show()
+    }
+
+    private fun showGoogleSetupInstructions() {
+        AlertDialog.Builder(this)
+            .setTitle("Google sign-in setup required")
+            .setMessage(
+                "Google authentication is not enabled in this build because no Firebase project or OAuth client was supplied.\n\n" +
+                    "1. Create a Firebase project and add Android app package com.example.phoneai.\n" +
+                    "2. In Firebase Console → Authentication → Sign-in method, enable Google.\n" +
+                    "3. Add the SHA-1 and SHA-256 fingerprints for the debug and release signing certificates.\n" +
+                    "4. Download the matching google-services.json into the app/ folder and configure the Firebase Android plugin and Firebase Auth dependencies.\n" +
+                    "5. Build and test Google account selection, success, cancellation, and errors before enabling sign-in.\n\n" +
+                    "Do not put service-account keys or OAuth client secrets in this app."
+            )
+            .setPositiveButton("OK", null)
+            .show()
     }
 
     private fun addAnimatedBackground() {
@@ -537,6 +697,17 @@ class RjAiActivity : Activity() {
         panel.addView(text("RJ AI · Your Phone. Your Intelligence. Your RJ.", 15f, "#E4ECFB", true).apply {
             setPadding(0, dp(8), 0, dp(16))
         })
+        panel.addView(action("◉", "Profile and Account", if (preferences.getBoolean(GUEST_MODE_KEY, false)) "Guest Mode · local data remains on this device" else "No signed-in account") {
+            AlertDialog.Builder(this)
+                .setTitle("Account")
+                .setMessage("Guest Mode is active. Chats and notes remain stored locally. Google sign-in needs Firebase/OAuth setup.")
+                .setPositiveButton("Google setup") { _, _ -> showGoogleSetupInstructions() }
+                .setNegativeButton("Close", null)
+                .show()
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
+        panel.addView(action("⇄", "Google Sign-In", "Not configured · view owner setup instructions") {
+            showGoogleSetupInstructions()
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
         panel.addView(action("◉", "Profile and Gemini API key", "Edit profile or change the encrypted local key") {
             showSettingsDialog()
         }, LinearLayout.LayoutParams(-1, dp(90)).apply { bottomMargin = dp(8) })
@@ -551,6 +722,32 @@ class RjAiActivity : Activity() {
         panel.addView(text("Google Sign-In is not configured in this project; no Firebase project or OAuth client was supplied. No password is stored by RJ AI.", 12f, "#94A6C4"))
         panel.addView(text("Offline: saved chats, notes, app/settings shortcuts, and Android timer handoff. Online: Gemini replies, images/documents, web search, and generated study help.", 12f, "#94A6C4").apply {
             setPadding(0, dp(12), 0, 0)
+        })
+        panel.addView(action("↪", "Logout / leave Guest Mode", "Returns to Welcome Back; local data is kept") {
+            logoutGuest()
+        }, LinearLayout.LayoutParams(-1, dp(90)).apply { topMargin = dp(14) })
+        setPageContent(panel)
+    }
+
+    private fun showAbout() {
+        val panel = pagePanel()
+        panel.gravity = Gravity.CENTER_HORIZONTAL
+        panel.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_rj_brand)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "RJ AI robot logo"
+        }, LinearLayout.LayoutParams(dp(190), dp(190)))
+        panel.addView(text("RJ AI", 28f, "#F3F8FF", true).apply { gravity = Gravity.CENTER })
+        panel.addView(text("Your Phone. Your Intelligence. Your RJ.", 14f, "#70E3FF", true).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(18))
+        })
+        panel.addView(action("✦", "Personal AI Phone Assistant", "RJ AI · version 2.2") {}, LinearLayout.LayoutParams(-1, dp(90)))
+        panel.addView(text("This app can prepare supported Android actions and uses Google Gemini for online answers when you configure your own API key. Phone actions are handed to Android; RJ cannot verify what another app completes.", 13f, "#D1DEF2").apply {
+            setPadding(dp(6), dp(16), dp(6), 0)
+        })
+        panel.addView(text("Guest Mode works without signing in. Google Sign-In is not configured in this build.", 12f, "#AFC7E4").apply {
+            setPadding(dp(6), dp(12), dp(6), 0)
         })
         setPageContent(panel)
     }
@@ -771,7 +968,7 @@ class RjAiActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             orientation = LinearLayout.HORIZONTAL
         }
-        heading.addView(text("RJ AI  •  v2.1", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
+        heading.addView(text("RJ AI  •  v2.2", 19f, "#F2F6FF", true), LinearLayout.LayoutParams(0, -2, 1f))
         heading.addView(button("×", "#142039", "#9BAAC5", 22f) {
             closeNavigationDrawer()
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
@@ -790,7 +987,8 @@ class RjAiActivity : Activity() {
             Triple("✦", "Actions", HomeTab.ACTIONS),
             Triple("✎", "Study", HomeTab.STUDY),
             Triple("◇", "Memory", HomeTab.MEMORY),
-            Triple("⚙", "Settings", HomeTab.SETTINGS)
+            Triple("⚙", "Settings", HomeTab.SETTINGS),
+            Triple("ⓘ", "About RJ AI", HomeTab.ABOUT)
         ).forEach { (icon, label, tab) ->
             drawerItems.addView(drawerNavigationItem(icon, label, tab), LinearLayout.LayoutParams(-1, dp(48)).apply {
                 bottomMargin = dp(4)
@@ -835,7 +1033,7 @@ class RjAiActivity : Activity() {
 
     private fun updateDrawerSelection() {
         if (!::drawerItems.isInitialized) return
-        val tabs = listOf(HomeTab.HOME, HomeTab.CHAT, HomeTab.ACTIONS, HomeTab.STUDY, HomeTab.MEMORY, HomeTab.SETTINGS)
+        val tabs = listOf(HomeTab.HOME, HomeTab.CHAT, HomeTab.ACTIONS, HomeTab.STUDY, HomeTab.MEMORY, HomeTab.SETTINGS, HomeTab.ABOUT)
         tabs.forEachIndexed { index, tab ->
             val item = drawerItems.getChildAt(index) as? LinearLayout ?: return@forEachIndexed
             item.background = rounded(if (tab == currentTab) "#153050" else "#0D1729", 14).apply {
@@ -2451,6 +2649,8 @@ class RjAiActivity : Activity() {
     companion object {
         private const val PREFERENCES_NAME = "rj_ai_preferences"
         private const val PROFILE_NAME_KEY = "profile_name"
+        private const val GUEST_MODE_KEY = "guest_mode_enabled"
+        private const val SPLASH_DURATION_MS = 850L
         private const val MEMORY_ENABLED_KEY = "memory_enabled"
         private const val API_KEY_IV = "api_key_iv"
         private const val API_KEY_CIPHERTEXT = "api_key_ciphertext"
@@ -2469,7 +2669,7 @@ class RjAiActivity : Activity() {
         private const val MAX_TEXT_DOCUMENT_CHARS = 100_000
     }
 
-    private enum class HomeTab { HOME, CHAT, ACTIONS, STUDY, MEMORY, SETTINGS }
+    private enum class HomeTab { HOME, CHAT, ACTIONS, STUDY, MEMORY, SETTINGS, ABOUT }
 
     private data class ChatEntry(
         val text: String,
